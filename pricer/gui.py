@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from pathlib import Path
 import tkinter as tk
@@ -23,6 +24,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from pricer import __version__ as VERSION
 from pricer import db
+from pricer import theme as th
 from pricer.util import norm_name
 
 APP_TITLE = "Pricer"
@@ -41,14 +43,16 @@ SIDES = (("sell", "Sell"), ("buy_cash", "Buy cash"), ("buy_credit", "Buy credit"
 def workspace() -> Path:
     """Folder holding inputs/ and reports/.
 
-    Packaged app: Documents\\Pricer (visible and easy to find). From source: the repo folder,
-    so Pricer.bat, the CLI and the app share the same inputs and reports.
+    From source, or the packaged exe in the repository's dist folder: the repository folder, so
+    Pricer.bat, the CLI and the app share the same inputs and reports. A packaged exe anywhere
+    else: Documents\\Pricer.
     """
     env = os.environ.get("PRICER_WORKSPACE")
     if env:
         p = Path(env)
     elif getattr(sys, "frozen", False):
-        p = documents_dir() / "Pricer"
+        repo = Path(sys.executable).resolve().parent.parent  # dist\Pricer.exe inside the repository
+        p = repo if (repo / "pyproject.toml").is_file() and (repo / "inputs").is_dir() else documents_dir() / "Pricer"
     else:
         p = Path(__file__).resolve().parents[1]
     try:
@@ -153,33 +157,31 @@ class _QueueWriter(io.TextIOBase):
 class PricerApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title(f"{APP_TITLE} {VERSION}")
-        self.geometry("1150x720")
-        self.minsize(900, 560)
+        self.title(f"{APP_TITLE}  |  Market Terminal")
+        self.geometry("1280x800")
+        self.minsize(1000, 620)
         self.ws = workspace()
         self.db_path = db.default_db_path()
         db.connect(self.db_path).close()  # create/upgrade the schema once; later GUI reads use init=False
         self.q: queue.Queue = queue.Queue()
         self.busy = False
+        self.f = th.apply(self)
 
-        style = ttk.Style(self)
-        if "vista" in style.theme_names():
-            style.theme_use("vista")
-        style.configure("Treeview", rowheight=24)
-        style.configure("Status.TLabel", padding=(8, 4))
-
+        self._build_header()
         self.nb = ttk.Notebook(self)
-        self.nb.pack(fill="both", expand=True, padx=8, pady=(8, 0))
-        self._build_update_tab()
+        self.nb.pack(fill="both", expand=True, padx=14, pady=(10, 0))
         self._build_search_tab()
+        self._build_update_tab()
         self._build_review_tab()
 
         self.status = tk.StringVar()
-        ttk.Label(self, textvariable=self.status, style="Status.TLabel", anchor="w").pack(fill="x")
+        ttk.Label(self, textvariable=self.status, style="Status.TLabel", anchor="w").pack(fill="x", pady=(10, 0))
+        self.status.set(f"DB  {self.db_path}     WORKSPACE  {self.ws}     v{VERSION}")
         self.refresh_status()
+        th.dark_title_bar(self)
         self.after(100, self._drain_queue)
+        self._tick()
 
-    # ----------------------------------------------------------------- Update tab
     def _read_con(self) -> sqlite3.Connection:
         """Connection for GUI reads and review saves: no schema writes, so it never blocks on a running job."""
         return db.connect(self.db_path, init=False)
@@ -188,51 +190,112 @@ class PricerApp(tk.Tk):
         """Show unexpected errors instead of failing silently in the windowed app."""
         messagebox.showerror(APP_TITLE, f"Something went wrong:\n\n{exc.__name__}: {val}", parent=self)
 
-    def _build_update_tab(self) -> None:
-        f = ttk.Frame(self.nb, padding=12)
-        self.nb.add(f, text="  Update prices  ")
+    # ----------------------------------------------------------------- header: wordmark, KPIs, state, clock
+    def _build_header(self) -> None:
+        bar = ttk.Frame(self, style="Bar.TFrame", padding=(18, 12))
+        bar.pack(fill="x")
+        brand = ttk.Frame(bar, style="Bar.TFrame")
+        brand.pack(side="left", padx=(0, 28))
+        ttk.Label(brand, text="PRICER", style="Wordmark.TLabel").pack(anchor="w")
+        ttk.Label(brand, text="AU CARD MARKET TERMINAL", style="Sub.TLabel").pack(anchor="w")
 
-        files = ttk.LabelFrame(f, text="Store exports (CSV)", padding=10)
-        files.pack(fill="x")
+        self.kpi: dict[str, tuple[tk.StringVar, ttk.Label]] = {}
+        for key, label in (("printings", "CATALOGUE"), ("listings", "STORE LISTINGS"),
+                           ("rate", "MATCH RATE"), ("review", "REVIEW QUEUE")):
+            ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=(0, 18))
+            tile = ttk.Frame(bar, style="Bar.TFrame")
+            tile.pack(side="left", padx=(0, 22))
+            ttk.Label(tile, text=label, style="KpiLabel.TLabel").pack(anchor="w")
+            v = tk.StringVar(value="--")
+            lab = ttk.Label(tile, textvariable=v, style="KpiValue.TLabel")
+            lab.pack(anchor="w")
+            self.kpi[key] = (v, lab)
+
+        right = ttk.Frame(bar, style="Bar.TFrame")
+        right.pack(side="right")
+        self.clock = tk.StringVar()
+        ttk.Label(right, textvariable=self.clock, style="Clock.TLabel").pack(anchor="e")
+        self.state_var = tk.StringVar(value="\u25cf  READY")
+        self.state_lab = ttk.Label(right, textvariable=self.state_var, style="Live.TLabel")
+        self.state_lab.pack(anchor="e", pady=(4, 0))
+        # Thin activity line under the header: an empty hairline when idle, a moving accent while updating.
+        self.progress = ttk.Progressbar(self, mode="determinate", value=0, style="Horizontal.TProgressbar")
+        self.progress.pack(fill="x")
+
+    def _tick(self) -> None:
+        self.clock.set(time.strftime("%a %d %b  %H:%M:%S").upper())
+        self.after(1000, self._tick)
+
+    def refresh_status(self) -> None:
+        try:
+            con = self._read_con()
+            c = db_counts(con)
+            con.close()
+        except Exception:  # database busy: keep the last figures
+            return
+        self.kpi["printings"][0].set(f"{c['printings']:,}")
+        self.kpi["listings"][0].set(f"{c['listings']:,}")
+        rate = c["matched"] / c["listings"] * 100 if c["listings"] else 0.0
+        self.kpi["rate"][0].set(f"{rate:.1f}%" if c["listings"] else "--")
+        self.kpi["rate"][1].configure(style="KpiUp.TLabel" if rate >= 95 else "KpiValue.TLabel")
+        self.kpi["review"][0].set(f"{c['review']:,}")
+        self.kpi["review"][1].configure(style="KpiWarn.TLabel" if c["review"] else "KpiValue.TLabel")
+
+    # ----------------------------------------------------------------- Data feed tab
+    def _panel(self, parent, title: str, **pack) -> ttk.Frame:
+        outer = ttk.Frame(parent, style="Panel.TFrame", padding=(14, 10, 14, 12))
+        outer.pack(**pack)
+        ttk.Label(outer, text=title.upper(), style="PanelSection.TLabel").pack(anchor="w", pady=(0, 8))
+        inner = ttk.Frame(outer, style="Bar.TFrame")
+        inner.pack(fill="both", expand=True)
+        return inner
+
+    def _build_update_tab(self) -> None:
+        f = ttk.Frame(self.nb, padding=(0, 14, 0, 0))
+        self.nb.add(f, text="DATA FEED")
+
+        files = self._panel(f, "Store feeds  /  CSV exports", fill="x")
         self.file_vars: dict[str, tk.StringVar] = {}
         for row, (key, label, default) in enumerate(SOURCES):
-            ttk.Label(files, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=3)
+            ttk.Label(files, text=label, style="Panel.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 14), pady=4)
             path = self.ws / "inputs" / default
             v = tk.StringVar(value=str(path) if path.exists() else "")
             self.file_vars[key] = v
-            ttk.Entry(files, textvariable=v).grid(row=row, column=1, sticky="ew", pady=3)
-            ttk.Button(files, text="Browse...", command=lambda v=v: self._browse(v)).grid(row=row, column=2, padx=4)
-            ttk.Button(files, text="Clear", command=lambda v=v: v.set("")).grid(row=row, column=3)
+            ttk.Entry(files, textvariable=v, font=self.f["mono_s"]).grid(row=row, column=1, sticky="ew", pady=4)
+            ttk.Button(files, text="Browse", command=lambda v=v: self._browse(v)).grid(row=row, column=2, padx=(8, 4))
+            ttk.Button(files, text="Clear", style="Ghost.TButton", command=lambda v=v: v.set("")).grid(row=row, column=3)
         files.columnconfigure(1, weight=1)
-        ttk.Label(files, foreground="#555",
-                  text=f"Files named as above in {self.ws / 'inputs'} are picked up automatically. Blank = skip.") \
-            .grid(row=len(SOURCES), column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Label(files, style="PanelMuted.TLabel",
+                  text=f"Files with these names in {self.ws / 'inputs'} load automatically. Blank feeds are skipped.") \
+            .grid(row=len(SOURCES), column=0, columnspan=4, sticky="w", pady=(8, 0))
 
-        acts = ttk.Frame(f, padding=(0, 10))
+        acts = ttk.Frame(f, padding=(0, 12))
         acts.pack(fill="x")
         self.run_buttons = [
-            ttk.Button(acts, text="Full refresh (download catalogues + import + match)",
-                       command=lambda: self.run_job("refresh")),
-            ttk.Button(acts, text="Import + match only (no downloads)", command=lambda: self.run_job("import")),
-            ttk.Button(acts, text="Re-match + report", command=lambda: self.run_job("rematch")),
+            ttk.Button(acts, text="\u21bb  FULL REFRESH", style="Accent.TButton", command=lambda: self.run_job("refresh")),
+            ttk.Button(acts, text="IMPORT + MATCH", command=lambda: self.run_job("import")),
+            ttk.Button(acts, text="RE-MATCH + REPORT", command=lambda: self.run_job("rematch")),
         ]
         for b in self.run_buttons:
-            b.pack(side="left", padx=(0, 6))
-        ttk.Button(acts, text="Open latest report", command=self._open_report).pack(side="right")
-        ttk.Button(acts, text="Reports folder", command=lambda: open_path(self.ws / "reports")).pack(side="right", padx=6)
-        ttk.Button(acts, text="Inputs folder", command=lambda: open_path(self.ws / "inputs")).pack(side="right")
+            b.pack(side="left", padx=(0, 8))
+        ttk.Button(acts, text="Latest report", style="Ghost.TButton", command=self._open_report).pack(side="right")
+        ttk.Button(acts, text="Reports", style="Ghost.TButton",
+                   command=lambda: open_path(self.ws / "reports")).pack(side="right")
+        ttk.Button(acts, text="Inputs", style="Ghost.TButton",
+                   command=lambda: open_path(self.ws / "inputs")).pack(side="right")
 
-        self.progress = ttk.Progressbar(f, mode="indeterminate")
-        self.progress.pack(fill="x")
-
-        logf = ttk.LabelFrame(f, text="Log", padding=4)
-        logf.pack(fill="both", expand=True, pady=(8, 0))
-        self.log = tk.Text(logf, height=12, wrap="word", font=("Consolas", 10), state="disabled")
-        sb = ttk.Scrollbar(logf, command=self.log.yview)
+        logp = self._panel(f, "Event log", fill="both", expand=True)
+        self.log = tk.Text(logp, height=12, wrap="word", font=self.f["mono_s"], state="disabled",
+                           bg=th.PANEL, fg=th.TEXT, insertbackground=th.ACCENT, relief="flat", borderwidth=0,
+                           highlightthickness=0, selectbackground=th.ACCENT_DIM, padx=4, pady=2)
+        self.log.tag_configure("ts", foreground=th.DIM)
+        self.log.tag_configure("head", foreground=th.ACCENT)
+        self.log.tag_configure("err", foreground=th.DOWN)
+        sb = ttk.Scrollbar(logp, command=self.log.yview)
         self.log.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         self.log.pack(fill="both", expand=True)
-        self._log(f"Database: {self.db_path}\nWorkspace: {self.ws}\n")
+        self._log(f"Database   {self.db_path}\nWorkspace  {self.ws}\n")
 
     def _browse(self, var: tk.StringVar) -> None:
         start = Path(var.get()).parent if var.get() else self.ws / "inputs"
@@ -248,9 +311,11 @@ class PricerApp(tk.Tk):
         else:
             messagebox.showinfo(APP_TITLE, "No report yet. Run an update first.", parent=self)
 
-    def _log(self, text: str) -> None:
+    def _log(self, text: str, tag: str | None = None) -> None:
         self.log.configure(state="normal")
-        self.log.insert("end", text)
+        if tag:
+            self.log.insert("end", time.strftime("%H:%M:%S  "), "ts")
+        self.log.insert("end", text, tag or ())
         self.log.see("end")
         self.log.configure(state="disabled")
 
@@ -277,7 +342,7 @@ class PricerApp(tk.Tk):
                     return
                 download = set(empty)
         self._set_busy(True)
-        self._log(f"\n=== {kind} started ===\n")
+        self._log(f"{kind.upper()} started\n", "head")
         threading.Thread(target=self._job, args=(kind, files, download), daemon=True).start()
 
     def _empty_catalogues(self) -> list[str]:
@@ -322,11 +387,12 @@ class PricerApp(tk.Tk):
                     self._log(payload)
                 elif kind == "done":
                     self._set_busy(False)
-                    self._log(f"=== {payload} finished ===\n")
+                    self._log(f"{payload.upper()} complete\n", "head")
                     self.refresh_status()
                     self.load_review()
                 elif kind == "error":
                     self._set_busy(False)
+                    self._log(f"FAILED  {payload}\n", "err")
                     self.refresh_status()
                     messagebox.showerror(APP_TITLE, f"The update stopped with an error:\n\n{payload}", parent=self)
         except queue.Empty:
@@ -338,44 +404,53 @@ class PricerApp(tk.Tk):
         for b in self.run_buttons:
             b.configure(state="disabled" if busy else "normal")
         if busy:
-            self.progress.start(12)
-            self.status.set("Working... (the first full refresh downloads about 55 MB)")
+            self.progress.configure(mode="indeterminate")
+            self.progress.start(10)
+            self.state_var.set("\u25cf  UPDATING")
+            self.state_lab.configure(style="Busy.TLabel")
         else:
             self.progress.stop()
+            self.progress.configure(mode="determinate", value=0)
+            self.state_var.set("\u25cf  READY")
+            self.state_lab.configure(style="Live.TLabel")
 
-    def refresh_status(self) -> None:
-        try:
-            con = self._read_con()
-            c = db_counts(con)
-            con.close()
-            self.status.set(f"{c['printings']:,} catalogue printings  |  {c['listings']:,} store listings  |  "
-                            f"{c['matched']:,} matched  |  {c['review']:,} to review")
-        except Exception as e:  # database locked by a running job etc.
-            self.status.set(f"Database: {e}")
-
-    # ----------------------------------------------------------------- Search tab
+    # ----------------------------------------------------------------- Price board (search)
     def _build_search_tab(self) -> None:
-        f = ttk.Frame(self.nb, padding=12)
-        self.nb.add(f, text="  Search  ")
+        f = ttk.Frame(self.nb, padding=(0, 14, 0, 0))
+        self.nb.add(f, text="PRICE BOARD")
         top = ttk.Frame(f)
         top.pack(fill="x")
-        ttk.Label(top, text="Card name:").pack(side="left")
+        ttk.Label(top, text="\u2315", font=(self.f["ui"][0], 16), foreground=th.ACCENT).pack(side="left", padx=(2, 8))
         self.search_var = tk.StringVar()
-        e = ttk.Entry(top, textvariable=self.search_var, width=50)
-        e.pack(side="left", padx=6)
+        e = ttk.Entry(top, textvariable=self.search_var, style="Command.TEntry", font=self.f["mono"])
+        e.pack(side="left", fill="x", expand=True)
         e.bind("<Return>", lambda _e: self.do_search())
+        self.after(200, e.focus_set)
         self.game_var = tk.StringVar(value="All")
-        ttk.Label(top, text="Game:").pack(side="left", padx=(12, 4))
-        ttk.Combobox(top, textvariable=self.game_var, values=["All", "MTG", "FaB"], width=6,
-                     state="readonly").pack(side="left")
-        ttk.Button(top, text="Search", command=self.do_search).pack(side="left", padx=6)
-        self.search_info = tk.StringVar()
-        ttk.Label(top, textvariable=self.search_info, foreground="#555").pack(side="left", padx=8)
+        seg = ttk.Frame(top)
+        seg.pack(side="left", padx=(10, 0))
+        self.game_buttons = {}
+        for g in ("All", "MTG", "FaB"):
+            b = ttk.Button(seg, text=g.upper(), width=5, command=lambda g=g: self._set_game(g))
+            b.pack(side="left", padx=(0, 2))
+            self.game_buttons[g] = b
+        self._set_game("All", search=False)
+        ttk.Button(top, text="SEARCH", style="Accent.TButton", command=self.do_search).pack(side="left", padx=(10, 0))
+
+        self.search_info = tk.StringVar(value="Type a card name and press Enter. Green rows are the best cash bid.")
+        ttk.Label(f, textvariable=self.search_info, style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
 
         cols = ("card", "set", "num", "finish", "tags", "site", "sell", "buy_cash", "buy_credit")
-        heads = ("Card", "Set", "#", "Finish", "Variant", "Store", "Sell", "Buy cash", "Buy credit")
-        widths = (240, 60, 60, 70, 160, 100, 110, 110, 110)
-        self.search_tree = self._tree(f, cols, heads, widths)
+        heads = ("CARD", "SET", "#", "FINISH", "VARIANT", "STORE", "ASK  (SELL)", "BID  (CASH)", "BID  (CREDIT)")
+        widths = (250, 60, 60, 80, 170, 110, 130, 130, 130)
+        self.search_tree = self._tree(f, cols, heads, widths, numeric=("sell", "buy_cash", "buy_credit", "num"))
+
+    def _set_game(self, g: str, search: bool = True) -> None:
+        self.game_var.set(g)
+        for name, b in self.game_buttons.items():
+            b.configure(style="Accent.TButton" if name == g else "TButton")
+        if search and self.search_var.get().strip():
+            self.do_search()
 
     def do_search(self) -> None:
         from pricer.search import search
@@ -393,48 +468,58 @@ class PricerApp(tk.Tk):
             return
         t = self.search_tree
         t.delete(*t.get_children())
-        t.tag_configure("cont", foreground="#666")
+        n = 0
         for d in results:
+            bids = {site: sides["buy_cash"][0] for site, sides in d["sites"].items()
+                    if "buy_cash" in sides and sides["buy_cash"][0] is not None}
+            best = max(bids.values()) if bids else None
             first = True
             for site, sides in sorted(d["sites"].items()):
                 cells = []
                 for side, _label in SIDES:
                     if side in sides:
                         price, qty, cur = sides[side]
-                        extra = "" if qty is None else f" ({qty})"
-                        cells.append(("-" if price is None else f"{cur} {price:.2f}") + extra)
+                        extra = "" if qty is None else f"  x{qty}"
+                        cells.append(("-" if price is None else f"{price:,.2f}") + extra)
                     else:
                         cells.append("")
-                t.insert("", "end", tags=() if first else ("cont",),
-                         values=(d["name"], d["set"], d["number"], d["finish"], d["tags"] or "", site, *cells))
+                tags = ["odd"] if n % 2 else []
+                if best is not None and bids.get(site) == best and len(d["sites"]) > 1:
+                    tags.append("best")  # the highest cash bid wins over the dimmed repeat-row style
+                elif not first:
+                    tags.append("cont")
+                t.insert("", "end", tags=tags,
+                         values=(d["name"], d["set"], d["number"], d["finish"], _pretty_tags(d["tags"]), site.upper(),
+                                 *cells))
                 first = False
-        self.search_info.set(f"{len(results)} printing(s). Numbers in brackets: stock (sell) or how many they buy."
+            n += 1
+        self.search_info.set(f"{len(results)} printing(s)  /  AUD  /  x = stock on sell side, quantity wanted on bid side"
                              if results else "No matches (has an update been run?)")
 
-    # ----------------------------------------------------------------- Review tab
+    # ----------------------------------------------------------------- Reconcile (review)
     def _build_review_tab(self) -> None:
-        f = ttk.Frame(self.nb, padding=12)
-        self.nb.add(f, text="  Review matches  ")
+        f = ttk.Frame(self.nb, padding=(0, 14, 0, 0))
+        self.nb.add(f, text="RECONCILE")
         top = ttk.Frame(f)
         top.pack(fill="x")
-        ttk.Label(top, text="Store listings the matcher was unsure about. Decisions are kept on every future run.") \
-            .pack(side="left")
-        ttk.Button(top, text="Reload", command=self.load_review).pack(side="right")
+        ttk.Label(top, text="Listings the matcher was unsure about. Decisions persist across every future run.",
+                  style="Muted.TLabel").pack(side="left")
+        ttk.Button(top, text="Reload", style="Ghost.TButton", command=self.load_review).pack(side="right")
 
         cols = ("site", "title", "set", "variant", "num", "finish", "status", "conf", "suggestion", "reason")
-        heads = ("Store", "Listing", "Set", "Variant", "#", "Finish", "Status", "Conf.", "Suggested printing", "Reason")
-        widths = (90, 230, 60, 110, 50, 70, 75, 50, 250, 200)
-        self.review_tree = self._tree(f, cols, heads, widths)
+        heads = ("STORE", "LISTING", "SET", "VARIANT", "#", "FINISH", "STATUS", "CONF", "SUGGESTED PRINTING", "REASON")
+        widths = (90, 240, 60, 110, 50, 70, 80, 60, 260, 200)
+        self.review_tree = self._tree(f, cols, heads, widths, numeric=("conf", "num"))
         self.review_tree.bind("<Double-1>", lambda e: self.pick_sku()
                               if self.review_tree.identify_region(e.x, e.y) == "cell" else None)
 
-        bar = ttk.Frame(f, padding=(0, 8, 0, 0))
+        bar = ttk.Frame(f, padding=(0, 10, 0, 0))
         bar.pack(fill="x")
-        ttk.Button(bar, text="Accept suggestion", command=self.accept_suggestion).pack(side="left")
-        ttk.Button(bar, text="Choose printing...", command=self.pick_sku).pack(side="left", padx=6)
-        ttk.Button(bar, text="No match", command=self.mark_none).pack(side="left")
+        ttk.Button(bar, text="\u2713  ACCEPT", style="Accent.TButton", command=self.accept_suggestion).pack(side="left")
+        ttk.Button(bar, text="CHOOSE PRINTING", command=self.pick_sku).pack(side="left", padx=8)
+        ttk.Button(bar, text="\u2715  NO MATCH", style="Down.TButton", command=self.mark_none).pack(side="left")
         self.review_info = tk.StringVar()
-        ttk.Label(bar, textvariable=self.review_info, foreground="#555").pack(side="left", padx=12)
+        ttk.Label(bar, textvariable=self.review_info, style="Muted.TLabel").pack(side="left", padx=14)
         self.review_rows: dict[str, sqlite3.Row] = {}
         self.load_review()
 
@@ -451,19 +536,21 @@ class PricerApp(tk.Tk):
         t = self.review_tree
         t.delete(*t.get_children())
         self.review_rows = {}
-        for r in rows[:5000]:
+        for n, r in enumerate(rows[:5000]):
             sug = ""
             if r["sku_id"]:
                 sug = f"{r['suggested_name']} - {(r['suggested_set'] or '').upper()} #{r['suggested_number']}"
                 if r["suggested_tags"]:
                     sug += f" [{r['suggested_tags']}]"
-            iid = t.insert("", "end", values=(
-                r["site_id"], r["raw_title"], r["raw_set_code"] or r["raw_set"] or "", r["raw_variant"] or "",
-                r["raw_collector_number"] or "", r["raw_finish"] or "", r["status"], f"{r['confidence']:.2f}",
-                sug, r["reason"] or ""))
+            tags = ["odd"] if n % 2 else []
+            tags.append("ask" if r["status"] == "unmatched" else "warn")
+            iid = t.insert("", "end", tags=tags, values=(
+                (r["site_id"] or "").upper(), r["raw_title"], r["raw_set_code"] or r["raw_set"] or "",
+                r["raw_variant"] or "", r["raw_collector_number"] or "", r["raw_finish"] or "",
+                (r["status"] or "").upper(), f"{r['confidence']:.2f}", sug, r["reason"] or ""))
             self.review_rows[iid] = r
         more = f" (showing first 5,000 of {len(rows):,})" if len(rows) > 5000 else ""
-        self.review_info.set(f"{len(rows):,} to review{more}")
+        self.review_info.set(f"{len(rows):,} in queue{more}  /  double-click a row to choose its printing")
 
     def _selected_reviews(self) -> list[tuple[str, sqlite3.Row]]:
         sel = self.review_tree.selection()
@@ -490,7 +577,7 @@ class PricerApp(tk.Tk):
             if self.review_tree.exists(iid):
                 self.review_tree.delete(iid)
             self.review_rows.pop(iid, None)
-        self.review_info.set(f"Saved {len(decisions)} decision(s). {len(self.review_rows):,} left in this list.")
+        self.review_info.set(f"Saved {len(decisions)} decision(s)  /  {len(self.review_rows):,} left in queue")
         self.refresh_status()
 
     def accept_suggestion(self) -> None:
@@ -519,13 +606,16 @@ class PricerApp(tk.Tk):
                   lambda sku: self._apply([(iid, lid, sku) for iid, lid in chosen], "desktop app: chosen"))
 
     # ----------------------------------------------------------------- shared
-    def _tree(self, parent, cols, heads, widths) -> ttk.Treeview:
-        box = ttk.Frame(parent)
-        box.pack(fill="both", expand=True, pady=(8, 0))
+    def _tree(self, parent, cols, heads, widths, numeric=()) -> ttk.Treeview:
+        box = ttk.Frame(parent, style="Panel.TFrame", padding=1)
+        box.pack(fill="both", expand=True, pady=(10, 0))
         t = ttk.Treeview(box, columns=cols, show="headings", selectmode="extended")
         for c, h, w in zip(cols, heads, widths):
-            t.heading(c, text=h, command=lambda c=c, t=t: _sort_tree(t, c))
-            t.column(c, width=w, minwidth=40, stretch=c in ("card", "title", "suggestion", "reason"))
+            anchor = "e" if c in numeric else "w"
+            t.heading(c, text=h, anchor=anchor, command=lambda c=c, t=t: _sort_tree(t, c))
+            t.column(c, width=w, minwidth=40, anchor=anchor,
+                     stretch=c in ("card", "title", "suggestion", "reason"))
+        th.style_tree(t)
         ys = ttk.Scrollbar(box, orient="vertical", command=t.yview)
         xs = ttk.Scrollbar(box, orient="horizontal", command=t.xview)
         t.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
@@ -542,7 +632,7 @@ def _sort_tree(t: ttk.Treeview, col: str) -> None:
     items = [(t.set(i, col), i) for i in t.get_children("")]
 
     def key(v):
-        s = v[0].replace("AUD", "").strip().split(" ")[0]
+        s = v[0].replace("AUD", "").replace(",", "").strip().split(" ")[0]
         try:
             return (0, float(s), "")
         except ValueError:
@@ -551,6 +641,8 @@ def _sort_tree(t: ttk.Treeview, col: str) -> None:
     items.sort(key=key, reverse=desc)
     for n, (_v, i) in enumerate(items):
         t.move(i, "", n)
+        tags = [x for x in t.item(i, "tags") if x != "odd"]
+        t.item(i, tags=tags + (["odd"] if n % 2 else []))
     t._sort_desc = {col: not desc}  # type: ignore[attr-defined]
 
 
@@ -561,30 +653,36 @@ class SkuPicker(tk.Toplevel):
         super().__init__(app)
         self.app, self.game, self.on_pick = app, game, on_pick
         self.title("Choose printing")
-        self.geometry("820x460")
+        self.geometry("900x500")
+        self.configure(bg=th.BG)
         self.transient(app)
-        self.grab_set()
-        top = ttk.Frame(self, padding=10)
+        top = ttk.Frame(self, padding=(16, 14, 16, 6))
         top.pack(fill="x")
-        ttk.Label(top, text=f"Listing: {title}", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        ttk.Label(top, text="LISTING", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(top, text=title, font=app.f["ui_b"]).pack(anchor="w", pady=(2, 8))
         row = ttk.Frame(top)
-        row.pack(fill="x", pady=(6, 0))
+        row.pack(fill="x")
         self.q = tk.StringVar(value=_guess_name(title))
-        e = ttk.Entry(row, textvariable=self.q, width=50)
-        e.pack(side="left")
+        e = ttk.Entry(row, textvariable=self.q, style="Command.TEntry", font=app.f["mono"])
+        e.pack(side="left", fill="x", expand=True)
         e.bind("<Return>", lambda _e: self.search())
-        ttk.Button(row, text="Search", command=self.search).pack(side="left", padx=6)
+        ttk.Button(row, text="SEARCH", style="Accent.TButton", command=self.search).pack(side="left", padx=(8, 0))
+        box = ttk.Frame(self, style="Panel.TFrame", padding=1)
+        box.pack(fill="both", expand=True, padx=16, pady=8)
         cols = ("name", "set", "num", "finish", "tags", "sku")
-        self.t = ttk.Treeview(self, columns=cols, show="headings", selectmode="browse")
-        for c, h, w in zip(cols, ("Card", "Set", "#", "Finish", "Variant", "SKU id"), (220, 60, 60, 70, 180, 200)):
-            self.t.heading(c, text=h)
+        self.t = ttk.Treeview(box, columns=cols, show="headings", selectmode="browse")
+        for c, h, w in zip(cols, ("CARD", "SET", "#", "FINISH", "VARIANT", "SKU"), (220, 60, 60, 80, 190, 240)):
+            self.t.heading(c, text=h, anchor="w")
             self.t.column(c, width=w)
-        self.t.pack(fill="both", expand=True, padx=10)
+        th.style_tree(self.t)
+        self.t.pack(fill="both", expand=True)
         self.t.bind("<Double-1>", lambda _e: self.choose())
-        bar = ttk.Frame(self, padding=10)
+        bar = ttk.Frame(self, padding=(16, 4, 16, 14))
         bar.pack(fill="x")
-        ttk.Button(bar, text="Use this printing", command=self.choose).pack(side="right")
-        ttk.Button(bar, text="Cancel", command=self.destroy).pack(side="right", padx=6)
+        ttk.Button(bar, text="USE THIS PRINTING", style="Accent.TButton", command=self.choose).pack(side="right")
+        ttk.Button(bar, text="Cancel", style="Ghost.TButton", command=self.destroy).pack(side="right", padx=8)
+        th.dark_title_bar(self)
+        self.grab_set()
         self.search()
         e.focus_set()
 
@@ -600,9 +698,10 @@ class SkuPicker(tk.Toplevel):
             if con is not None:
                 con.close()
         self.t.delete(*self.t.get_children())
-        for r in rows:
-            self.t.insert("", "end", values=(r["name"], (r["set_code"] or "").upper(), r["collector_number"] or "",
-                                             r["finish"], r["variant_tags"] or "", r["sku_id"]))
+        for n, r in enumerate(rows):
+            self.t.insert("", "end", tags=["odd"] if n % 2 else [],
+                          values=(r["name"], (r["set_code"] or "").upper(), r["collector_number"] or "",
+                                  r["finish"], r["variant_tags"] or "", r["sku_id"]))
 
     def choose(self) -> None:
         sel = self.t.selection()
@@ -611,6 +710,18 @@ class SkuPicker(tk.Toplevel):
         sku = self.t.set(sel[0], "sku")
         self.destroy()
         self.on_pick(sku)
+
+
+_TAG_WORDS = {"extendedart": "extended art", "fullart": "full art", "surgefoil": "surge foil",
+              "galaxyfoil": "galaxy foil", "retro": "retro frame", "textured": "textured foil"}
+
+
+def _pretty_tags(tags: str | None) -> str:
+    """'extendedart,showcase' -> 'extended art, showcase'."""
+    if not tags:
+        return ""
+    parts = [p.strip() for p in tags.replace(";", ",").replace("|", ",").split(",") if p.strip()]
+    return ", ".join(_TAG_WORDS.get(p, p.replace("_", " ")) for p in parts)
 
 
 def _guess_name(title: str) -> str:
