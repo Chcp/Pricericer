@@ -1,0 +1,28 @@
+"""Known sites. Seeded into the site table on first run; edit the table to change them."""
+
+from __future__ import annotations
+
+import sqlite3
+
+SITES = [
+    # site_id, name, country, currency, platform, url, gst_included, credit_multiplier, login_required, anchor, notes
+    ("mtgmate", "MTG Mate", "AU", "AUD", "custom", "https://www.mtgmate.com.au", 1, 1.25, 1, 0,
+     "Buylist needs login. Buy qty = how many they will buy at that price."),
+    ("gameology", "Gameology", "AU", "AUD", "storepass", "https://buylist.gameology.com.au", 1, 1.15, 0, 0,
+     "Storepass buylist; single price per card, cash or credit."),
+    ("goodgames", "Good Games", "AU", "AUD", "custom", "https://tcg.goodgames.com.au", 1, None, 0, 0,
+     "Buylist via Game Locker kiosk (buylist.goodgames.com.au)."),
+    ("flukeandbox", "Fluke and Box", "AU", "AUD", "shopify", "https://flukeandbox.com.au", 1, None, 0, 0, None),
+    ("cardmerchant", "Card Merchant", "NZ", "NZD", "shopify", None, None, None, 0, 0, None),
+    ("tcgplayer", "TCGplayer", "US", "USD", "marketplace", "https://www.tcgplayer.com", 0, None, 0, 1,
+     "Market anchor only."),
+]
+
+
+def seed_sites(con: sqlite3.Connection) -> None:
+    con.executemany(
+        """INSERT OR IGNORE INTO site (site_id, name, country, currency, platform, url, gst_included,
+               credit_multiplier, login_required, is_market_anchor, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        SITES,
+    )
