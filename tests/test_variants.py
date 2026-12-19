@@ -41,3 +41,12 @@ def test_helpers():
     assert normalize_collector_number("0350") == "350"
     assert parse_money("A$1,234.50") == 1234.5
     assert parse_money("") is None
+
+
+def test_clean_title():
+    from pricer.match.variants import clean_title
+    assert clean_title("ETCHED FOIL Akiri, Line-Slinger", "CMR") == ("Akiri, Line-Slinger", {"etched"})
+    assert clean_title("Kharn the Betrayer 40K 079 Warhammer 40000 Commander Magic", "40K")[0] == "Kharn the Betrayer"
+    assert clean_title("Nazgul 0730 Showcase Scrolls LTR 730 The Lord of the Rings: Tales of Middle earth Magic",
+                       "LTR")[0] == "Nazgul"
+    assert clean_title("Sol Ring", "CMR") == ("Sol Ring", set())

@@ -14,18 +14,20 @@ from dataclasses import dataclass, field
 # Tags that describe the card frame/treatment. Mismatches on these mean a different printing.
 FRAME_TAGS = {
     "borderless", "extendedart", "showcase", "retro", "fullart", "textless", "japanese",
-    "phyrexian", "serialized", "poster", "etched_frame",
+    "phyrexian", "serialized", "poster", "etched_frame", "concept",
 }
 # Special foil treatments (Scryfall promo_types). A listing that names one must match it.
 FOIL_TAGS = {
     "surgefoil", "galaxyfoil", "halofoil", "texturedfoil", "gildedfoil", "stepandcompleat",
-    "confettifoil", "raisedfoil", "oilslick", "fracturefoil", "manafoil", "rainbowfoil",
+    "confettifoil", "raisedfoil", "oilslick", "fracturefoil", "manafoil",
     "ripplefoil", "neonink", "doublerainbow", "silverfoil", "invisibleink", "dragonscalefoil",
     "chocobotrackfoil", "firstplacefoil", "cosmicfoil", "singularityfoil", "duneshardfoil",
     "facetfoil", "scrollfoil",
 }
 # Weak tags: used to break ties, never counted as a mismatch.
-WEAK_TAGS = {"promo", "prerelease", "promopack", "bundle", "buyabox", "boosterfun", "alt_art"}
+# "Rainbow foil" is what some stores call an ordinary Secret Lair foil, so it only breaks ties.
+WEAK_TAGS = {"promo", "prerelease", "promopack", "bundle", "buyabox", "boosterfun", "alt_art", "rainbowfoil",
+             "embossed"}
 
 # Phrase (normalised) -> tags. Longest phrases are tried first.
 PHRASES = {
@@ -71,6 +73,14 @@ PHRASES = {
     "oil slick raised foil": {"oilslick", "raisedfoil"},
     "oil slick": {"oilslick"},
     "silver scroll foil": {"silverfoil"},
+    "silver scroll": {"silverfoil"},
+    "rainbow foil": {"rainbowfoil"},
+    "embossed foil": {"embossed"},
+    "embossed": {"embossed"},
+    "concept praetor": {"concept"},
+    "concept praetor step and compleat foil": {"concept", "stepandcompleat"},
+    "textured foil": {"texturedfoil"},
+    "gilded foil": {"gildedfoil"},
     "double rainbow": {"doublerainbow"},
     "neon ink foil": {"neonink"},
     "neon ink": {"neonink"},
@@ -175,3 +185,59 @@ def normalize_collector_number(num: str | None) -> str | None:
 
 def strong_tags(tags: set[str]) -> set[str]:
     return {t for t in tags if t in FRAME_TAGS or t in FOIL_TAGS}
+
+
+_ETCHED_PREFIX = re.compile(r"^(?:etched foil|foil etched)\s+", re.I)
+
+
+def clean_title(raw: str, set_code: str | None = None) -> tuple[str, set[str]]:
+    """Strip store decoration from a card title. Returns (title, tags found in the decoration).
+
+    Handles Gameology's 'ETCHED FOIL Akiri, Line-Slinger' prefix and its SEO-style titles such as
+    'Kharn the Betrayer 40K 079 Warhammer 40000 Commander Magic' (name, set code, number, set name, 'Magic').
+    """
+    tags: set[str] = set()
+    t = raw.strip()
+    m = _ETCHED_PREFIX.match(t)
+    if m:
+        tags.add("etched")
+        t = t[m.end():]
+    if set_code and re.search(r"\bMagic$", t):
+        m = re.match(rf"^(.*?)\s+{re.escape(set_code)}\s+\d+[a-z]?\b", t, re.I)
+        if m:
+            head = m.group(1)
+            # words between the name and the set code are variant words, e.g. 'Showcase Textured', '0730 Showcase'
+            words = head.split()
+            for i in range(len(words), 0, -1):
+                tail = " ".join(words[i:])
+                tail_tags, ok = phrase_tags(re.sub(r"\b\d+\b", " ", tail).replace("Textured", "Textured Foil")
+                                            .replace("Surge", "Surge Foil"))
+                if ok or not tail:
+                    if tail:
+                        tags |= tail_tags
+                    continue
+                break
+            name_words = []
+            for w in words:
+                if re.fullmatch(r"\d{3,4}", w):
+                    break
+                name_words.append(w)
+            t = " ".join(name_words) or head
+            t = _strip_trailing_variant_words(t)
+    return t, tags
+
+
+def _strip_trailing_variant_words(t: str) -> str:
+    words = t.split()
+    while len(words) > 1:
+        tags, ok = phrase_tags(words[-1])
+        if ok and tags or words[-1].lower() in ("surge", "textured", "scrolls"):
+            words.pop()
+            continue
+        if len(words) > 2:
+            tags, ok = phrase_tags(" ".join(words[-2:]))
+            if ok and tags:
+                words = words[:-2]
+                continue
+        break
+    return " ".join(words)

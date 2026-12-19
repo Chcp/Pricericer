@@ -13,7 +13,8 @@ from pricer.match.catalogue import Catalogue
 from pricer.match.result import MatchResult, unmatched
 from pricer.match.scoring import choose
 from pricer.match.variants import (
-    FOIL_TAGS, FRAME_TAGS, WEAK_TAGS, normalize_collector_number, parse_variant_text, split_name_and_paren,
+    FOIL_TAGS, FRAME_TAGS, WEAK_TAGS, clean_title, normalize_collector_number, parse_variant_text,
+    split_name_and_paren,
 )
 from pricer.util import norm_name
 
@@ -58,12 +59,25 @@ class MtgMatcher:
     # ---- main entry -----------------------------------------------------
     def match(self, raw_title: str, raw_set_code: str | None, raw_set: str | None, raw_finish: str | None,
               raw_variant: str | None = None, raw_collector_number: str | None = None) -> MatchResult:
-        name, paren = split_name_and_paren(raw_title)
+        title, title_tags = clean_title(raw_title, raw_set_code)
+        name, paren = split_name_and_paren(title)
         pv = parse_variant_text(paren)
         vv = parse_variant_text(raw_variant)
-        tags = pv.tags | vv.tags
+        tags = pv.tags | vv.tags | title_tags
         unknown = pv.unknown + vv.unknown
         number = normalize_collector_number(raw_collector_number or vv.collector_number or pv.collector_number)
+        detail = normalize_collector_number(vv.collector_number or pv.collector_number)
+        if number and detail and detail != number and detail.startswith(number):
+            number = detail                  # Gameology: Collector # "410", Variant "0410d, Borderless"
+        code = (raw_set_code or "").strip().lower()
+        if code.startswith("pp"):          # Gameology "PPLCI" = promo pack printing of LCI
+            tags.add("promopack")
+        if code.endswith("&"):             # Gameology "AFR&" = AFR embossed ampersand promos
+            tags.add("embossed")
+        if any(re.fullmatch(r"[A-Z0-9]{3,5}", u) for u in unknown):   # The List: original set code in Variant
+            list_origin = next(u for u in unknown if re.fullmatch(r"[A-Z0-9]{3,5}", u)).lower()
+        else:
+            list_origin = None
 
         finish = FINISHES.get((raw_finish or "").strip().lower(), (raw_finish or "nonfoil").strip().lower())
         if "etched" in tags:
@@ -81,17 +95,27 @@ class MtgMatcher:
         stripped = re.sub(r"\s+(token|emblem)$", "", names[0])
         if stripped != names[0]:
             names.append(stripped)
+        # "Flavour name - Card name" (Gameology's Universes Beyond / Secret Lair alternate names)
+        if " - " in name:
+            left, right = name.split(" - ", 1)
+            names += [norm_name(right), norm_name(left)]
+            unknown = [*unknown, left]
         cands, used_sets = self._by_name(sets, names)
         if not cands:
             cands, used_sets = self._by_name(self.related_sets(sets), names)
 
-        # 1. Collector number
+        # 1. Collector number (exact, then the same number with a promo suffix: 269p, 4a, 203★, EMA-78)
         if number:
-            hit = [p for p in cands if p.number_norm == number]
+            hit = _number_hits(cands, number, finish, list_origin)
             if hit:
-                return self._finish(hit, finish, "set+number", 0.97, tags, number_used=True)
-            in_set = [p for s in sets for p in self.cat.by_set_number.get((s, number), [])]
+                # the number already names the printing: no penalty for one that has a flavour name
+                return self._finish(hit, finish, "set+number", 0.97, tags, number_used=True, flavor=True,
+                                    prefer_number=number)
+            in_set = _number_hits([p for s in sets for p in self.cat.printings_in_set(s)], number, finish,
+                                  list_origin)
             if in_set and not cands:
+                if _name_agrees(names, title, in_set[0]):
+                    return self._finish(in_set, finish, "set+number+name", 0.95, tags, number_used=True)
                 return self._finish(in_set, finish, "set+number", 0.75, tags,
                                     reason=f"name differs from catalogue ({in_set[0].name})")
             # number disagrees with every same-name printing: fall through to tags, capped below
@@ -107,16 +131,29 @@ class MtgMatcher:
         if not cands:
             return unmatched(f"no card named {name!r} in {'/'.join(sets)}")
 
-        # 3. Flavour name (e.g. Star Trek / Marvel alternate names)
+        # 3. Flavour name (e.g. Star Trek / Marvel alternate names), exact, then a unique partial ("Godzilla")
         if unknown:
             fl = {norm_name(u) for u in unknown}
+            fl |= {norm_name(t) for t in (paren, raw_variant) if t}   # whole text: "Ken, Burning Brawler"
+            fl |= {f.split(" // ")[0] for f in fl}                     # "Optimus Prime // Optimus Prime"
             flav = [p for p in cands if p.flavor_norm and p.flavor_norm in fl]
+            if not flav:
+                part = [p for p in cands if p.flavor_norm and any(
+                    len(u) >= 4 and (p.flavor_norm.startswith(u + " ") or f" {u} " in f" {p.flavor_norm} ")
+                    for u in fl)]
+                if len({p.flavor_norm for p in part}) == 1:
+                    flav = part
             if flav:
                 return self._finish(flav, finish, "set+flavor_name", 0.92, tags, flavor=True)
 
         method = "set+name+variant" if tags & STRONG else "set+name"
         conf = 0.9
         reason = ""
+        # Variant words we could not read (e.g. "Signed", "Klingon") may name a printing the catalogue lacks:
+        # without a collector number to confirm it, picking one of several printings is only a suggestion.
+        leftover = [u for u in unknown if not _ignorable_phrase(u, list_origin)]
+        if leftover and not method_cap and len({p.printing_id for p in cands}) > 1:
+            conf, reason = 0.75, "variant text not understood: " + ", ".join(leftover)
         if number:
             conf, reason = 0.7, f"collector number {number} not found for this name"
         if method_cap:
@@ -130,20 +167,45 @@ class MtgMatcher:
                 return found, sets
         return [], sets
 
-    def _finish(self, cands, finish, method, conf, tags, reason="", number_used=False, flavor=False) -> MatchResult:
+    def _finish(self, cands, finish, method, conf, tags, reason="", number_used=False, flavor=False,
+                prefer_number: str | None = None) -> MatchResult:
         with_finish = [p for p in cands if finish in p.finishes]
         notes = [reason] if reason else []
+        if not with_finish and finish in ("foil", "etched"):
+            # Stores often list an etched-only printing as "Foil" (and the reverse): the other foil finish is it.
+            other = "etched" if finish == "foil" else "foil"
+            alt = [p for p in cands if other in p.finishes]
+            if alt:
+                with_finish, finish = alt, other
+                conf = min(conf, 0.9)
         if not with_finish:
             with_finish = cands
             conf = min(conf, 0.7)
             notes.append(f"catalogue has no {finish} for this printing")
         strong = tags & STRONG
         weak = tags & WEAK_TAGS
-        ch = choose(with_finish, strong, weak, STRONG, bonus=None if flavor else _flavor_penalty)
+        # A foil treatment (surge, galaxy ...) on a printing that is also sold nonfoil says nothing about the
+        # nonfoil copy: Scryfall tags the whole printing, e.g. commander-deck cards that are surge foil only in foil.
+        ignore = FOIL_TAGS if finish == "nonfoil" else frozenset()
+
+        def bonus(p):
+            b = 0.0 if flavor else _flavor_penalty(p)
+            if ignore and set(p.tags) & FOIL_TAGS:  # all else equal, a nonfoil copy is the plain printing's
+                b -= 0.1
+            if prefer_number and p.number_norm == prefer_number:  # exact number beats a suffixed one (323 vs 323z)
+                b += 0.5
+            return b
+
+        ch = choose(with_finish, strong, weak, STRONG, bonus=bonus, ignore=ignore)
         if number_used:
-            if ch.tied > 1 and not ch.equivalent:
+            numbers = sorted({p.collector_number for p in ch.tied_printings})
+            if ch.tied > 1 and (not ch.equivalent or len(numbers) > 1):
+                # e.g. Cavern of Souls 410 -> 410a..410f, six neon-ink colours priced differently
                 conf = min(conf, 0.7)
-                notes.append(f"{ch.tied} printings share collector number")
+                notes.append(f"{ch.tied} printings share collector number ({', '.join(numbers[:6])})")
+            if ch.missing & {"serialized"}:   # a serial-numbered copy is a different product at a different price
+                conf = min(conf, 0.7)
+                notes.append(ch.detail)
         elif not ch.perfect:
             conf = min(conf, 0.7)
             notes.append(ch.detail)
@@ -155,6 +217,55 @@ class MtgMatcher:
                 conf = min(conf, 0.5)
                 notes.append(f"{ch.tied} printings fit equally")
         return MatchResult(ch.printing.printing_id, finish, method, conf, "; ".join(n for n in notes if n), len(cands))
+
+
+# Variant phrases that carry no printing information the catalogue can use.
+#  - "Foil Variant" (MTG Mate, 10E-era star-numbered foils): the finish filter already picks the foil printing.
+#  - "Schematic" (BRR): Scryfall does not tag the schematic printings; they are the low numbers, which the
+#    tie-break on collector number already prefers.
+IGNORABLE_PHRASES = {"foil variant", "schematic", "emblem"}
+
+
+def _ignorable_phrase(u: str, list_origin: str | None) -> bool:
+    if list_origin and u.lower() == list_origin:
+        return True
+    return norm_name(u) in IGNORABLE_PHRASES
+
+
+_SUFFIX = re.compile(r"^(\d+)[a-z★†]$")
+
+
+def _loose_number(cat_number: str | None, number: str, list_origin: str | None) -> bool:
+    if not cat_number or cat_number == number:
+        return False
+    m = _SUFFIX.match(cat_number)
+    if m and m.group(1) == number:
+        return True
+    if "-" in cat_number:                           # The List: "EMA-78"
+        origin, _, n = cat_number.rpartition("-")
+        return normalize_collector_number(n) == number and (list_origin is None or origin.lower() == list_origin)
+    return False
+
+
+def _number_hits(cands, number: str, finish: str, list_origin: str | None = None) -> list:
+    """Printings whose collector number is the listing's, preferring an exact number and the listed finish."""
+    exact = [p for p in cands if p.number_norm == number]
+    loose = [p for p in cands if _loose_number(p.number_norm, number, list_origin)]
+    # Both groups go to the tag comparison (a "Serial Numbered" listing for 323 is printing 323z), with the
+    # exact number preferred on ties; printings without the listed finish only when nothing else fits.
+    with_finish = [p for p in exact + loose if finish in p.finishes]
+    return with_finish or exact or loose
+
+
+def _name_agrees(names: list[str], title: str, p) -> bool:
+    """Set and number found a printing under another name: accept it if the names are clearly the same card."""
+    full = norm_name(title)
+    for target in {p.name_norm, p.front_norm, p.flavor_norm} - {""}:
+        if target in full or any(n and (n in target) and len(n) >= 6 for n in names):
+            return True
+        if any(difflib.SequenceMatcher(None, n, target).ratio() >= 0.85 for n in names if n):
+            return True
+    return False
 
 
 def _flavor_penalty(p) -> float:

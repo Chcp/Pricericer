@@ -19,7 +19,7 @@ def number_of(con, res):
 
 def test_digital_cards_skipped(con, scryfall_file):
     r = scryfall.load_cards(con, scryfall_file)
-    assert r["printings"] == 22
+    assert r["printings"] == 46
 
 
 @pytest.mark.parametrize("title,code,set_name,finish,number,method", [
@@ -120,3 +120,49 @@ def test_printing_tags():
     assert scryfall.printing_tags(card("X", "a", "1", border="borderless", promo_types=["surgefoil"])) == {"borderless", "surgefoil"}
     assert scryfall.printing_tags(card("X", "a", "1", frame="1997", released="2021-03-19")) == {"retro"}
     assert scryfall.printing_tags(card("X", "a", "1", frame="1997", released="1999-03-19")) == set()
+
+
+@pytest.mark.parametrize("card,code,set_name,variant,number_raw,finish,expect,finish_out", [
+    # promo numbers carry a suffix the store leaves off; the set code says which promo
+    ("The Book of Exalted Deeds", "AFR&", "Adventures in the Forgotten Realms Promos", "", "4", "Foil", "4a", "foil"),
+    ("Cavern of Souls", "PPLCI", "The Lost Caverns of Ixalan Promos", "", "269", "Nonfoil", "269p", "nonfoil"),
+    # surge foil copies of 40K cards are their own ★ numbers
+    ("Mutilate", "40K", None, "Surge Foil", "203", "Foil", "203★", "foil"),
+    ("Mutilate", "40K", None, "", "203", "Nonfoil", "203", "nonfoil"),
+    # serial-numbered copy is the 'z' printing; the plain retro frame stays on 323
+    ("Dark Confidant", "RVR", None, "Retro Frame, Serial Numbered", "323", "Foil", "323z", "foil"),
+    ("Dark Confidant", "RVR", None, "Retro Frame", "323", "Foil", "323", "foil"),
+    # etched-only printing listed as Foil, with Gameology's 'ETCHED FOIL' title prefix
+    ("ETCHED FOIL Karametra, God of Harvests", "CMR", None, "Foil Etched", "522", "Foil", "522", "etched"),
+    ("Karametra, God of Harvests", "CMR", None, "", "522", "Foil", "522", "etched"),
+    # 'Flavour - Card' names and SEO titles with set code, number and set name
+    ("Balin's Tomb - Ancient Tomb", "LTC", None, "", "357", "Nonfoil", "357", "nonfoil"),
+    ("Balin's Tomb - Ancient Tomb", "LTC", None, "", "", "Nonfoil", "357", "nonfoil"),
+    ("Kharn the Betrayer 40K 079 Warhammer 40000 Commander Magic", "40K", None, "", "79", "Nonfoil", "79", "nonfoil"),
+    # a surge foil printing's nonfoil copy is the regular card, not the extended art
+    ("Birds of Paradise", "MSC", None, "", "", "Nonfoil", "170", "nonfoil"),
+    ("Birds of Paradise", "MSC", None, "Extended Art", "", "Nonfoil", "377", "nonfoil"),
+    # 'Showcase' fits a showcase printing that is also full art when there is no plainer showcase
+    ("Breeding Pool", "TRK", None, "Showcase", "", "Foil", "401", "foil"),
+    ("Cavern of Souls", "LCI", None, "0410b, Borderless", "410", "Foil", "410b", "foil"),
+])
+def test_gameology_hard_cases(con, matcher, card, code, set_name, variant, number_raw, finish, expect, finish_out):
+    res = matcher.match(card, code, set_name, finish, raw_variant=variant or None, raw_collector_number=number_raw or None)
+    assert res.status == "matched", res
+    assert number_of(con, res) == expect
+    assert res.finish == finish_out
+
+
+@pytest.mark.parametrize("card,code,variant,number_raw,finish", [
+    ("Cavern of Souls", "LCI", "Neon Yellow", "410", "Foil"),          # 410a..410f: colour not in the catalogue
+    ("Captain Kathryn Janeway", "TRK", "Borderless, Signed", "", "Foil"),  # signed copy is not a catalogue printing
+])
+def test_ambiguous_goes_to_review(con, matcher, card, code, variant, number_raw, finish):
+    res = matcher.match(card, code, None, finish, raw_variant=variant, raw_collector_number=number_raw or None)
+    assert res.status == "review", res
+
+
+def test_single_printing_with_unknown_flavour_text_matches(con, matcher):
+    res = matcher.match("Aisha of Sparks and Smoke (Ken, Burning Brawler)", "SLD", "Secret Lair Drop", "Nonfoil")
+    assert res.status == "matched", res
+    assert number_of(con, res) == "1234"

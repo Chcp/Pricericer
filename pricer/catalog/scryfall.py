@@ -5,6 +5,7 @@ Docs: https://scryfall.com/docs/api/bulk-data
 
 from __future__ import annotations
 
+import gzip
 import json
 import sqlite3
 from pathlib import Path
@@ -17,6 +18,16 @@ BULK_INDEX = "https://api.scryfall.com/bulk-data"
 SETS_URL = "https://api.scryfall.com/sets"
 SKIP_LAYOUTS = {"art_series"}
 SKIP_SET_TYPES = {"minigame"}
+
+
+# Scryfall promo types whose name differs from our tag (see FOIL_TAGS / FRAME_TAGS in pricer/match/variants.py)
+PROMO_TYPE_TAGS = {
+    "silverscroll": "silverfoil",     # SOA "Silver Scroll Foil"
+    "textured": "texturedfoil",       # 2X2 / ACR "Textured Foil"
+    "gilded": "gildedfoil",           # SNC / SLD "Gilded Foil"
+    "japanshowcase": "japanese",      # DSK / DFT "Japan Showcase" (English-language printings)
+    "concept": "concept",             # "Concept Praetor"
+}
 
 
 def printing_tags(card: dict) -> set[str]:
@@ -47,8 +58,10 @@ def printing_tags(card: dict) -> set[str]:
             tags.add("serialized")
         elif pt == "poster":
             tags.add("poster")
-        elif pt in ("prerelease", "promopack", "bundle", "buyabox", "boosterfun"):
+        elif pt in ("prerelease", "promopack", "bundle", "buyabox", "boosterfun", "embossed"):
             tags.add(pt)
+        elif pt in PROMO_TYPE_TAGS:
+            tags.add(PROMO_TYPE_TAGS[pt])
         elif pt.endswith("foil") or pt in ("stepandcompleat", "oilslick", "neonink", "doublerainbow", "invisibleink"):
             tags.add(pt)
     if card.get("promo"):
@@ -57,9 +70,18 @@ def printing_tags(card: dict) -> set[str]:
 
 
 def iter_bulk_file(path: Path) -> Iterator[dict]:
-    """Stream cards from a Scryfall bulk JSON file (one card per line), falling back to a full load."""
-    with open(path, encoding="utf-8") as fh:
+    """Stream cards from a Scryfall bulk file: JSON array (one card per line), JSON Lines, optionally gzipped."""
+    path = Path(path)
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as fh:
         first = fh.readline()
+        if first.lstrip().startswith("{"):
+            fh.seek(0)
+            for line in fh:
+                line = line.strip().rstrip(",")
+                if line:
+                    yield json.loads(line)
+            return
         if first.strip() not in ("[", ""):
             fh.seek(0)
             yield from json.load(fh)
@@ -77,8 +99,13 @@ def download_default_cards(dest_dir: Path | None = None) -> Path:
     dest_dir = dest_dir or data_dir() / "catalogue"
     index = fetch_json(BULK_INDEX)
     entry = next(e for e in index["data"] if e["type"] == "default_cards")
-    dest = dest_dir / "scryfall-default-cards.json"
-    download(entry["download_uri"], dest, accept="application/json")
+    # Scryfall moved bulk files to gzipped JSON Lines (jsonl_download_uri); older indexes had download_uri.
+    if entry.get("download_uri"):
+        dest = dest_dir / "scryfall-default-cards.json"
+        download(entry["download_uri"], dest, accept="application/json")
+        return dest
+    dest = dest_dir / "scryfall-default-cards.jsonl.gz"
+    download(entry["jsonl_download_uri"], dest)
     return dest
 
 

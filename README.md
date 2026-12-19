@@ -39,7 +39,7 @@ Download both catalogues, import the three exports, match and write the report i
 pricer phase1 --mtgmate mtgmate_buylist.csv --gameology gameology_buylist.csv --gg-fab goodgames_fab_sell.csv
 ```
 
-The Scryfall download is about 500 MB and takes a few minutes; the rest runs in well under a minute.
+The Scryfall download (gzipped JSON Lines, about 100 MB) takes a minute or two; the rest runs in well under a minute.
 Output goes to `reports\`:
 
 - `match_report_<date>.md`: match rate per site (target 95%), how rows matched, overlap between

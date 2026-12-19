@@ -10,7 +10,7 @@ from pricer.match.mtg import MtgMatcher
 from pricer.match.result import MatchResult
 from pricer.util import now_iso
 
-MATCHER_VERSION = "1"
+MATCHER_VERSION = "2"
 
 
 def load_aliases(con: sqlite3.Connection, site_id: str, game: str) -> dict[str, str]:
