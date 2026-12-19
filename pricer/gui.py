@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import json
 import os
 import queue
 import sqlite3
@@ -137,6 +138,24 @@ def db_counts(con: sqlite3.Connection) -> dict:
     }
 
 
+def settings_path() -> Path:
+    from pricer.util import data_dir
+
+    return data_dir() / "settings.json"
+
+
+def load_settings() -> dict:
+    try:
+        return json.loads(settings_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(settings: dict) -> None:
+    with contextlib.suppress(OSError):
+        settings_path().write_text(json.dumps(settings, indent=2), encoding="utf-8")
+
+
 class _QueueWriter(io.TextIOBase):
     """File-like object that forwards writes to the GUI log queue."""
 
@@ -166,19 +185,26 @@ class PricerApp(tk.Tk):
         self.q: queue.Queue = queue.Queue()
         self.busy = False
         self.f = th.apply(self)
+        self.settings = load_settings()
+        self.scale = th.set_scale(self, self.f, float(self.settings.get("scale", 1.0)))
 
+        self._build_menu()
         self._build_header()
+        self._build_scale_bar()
+        self.status = tk.StringVar()  # packed before the tabs so it keeps its place at any scale
+        ttk.Label(self, textvariable=self.status, style="Status.TLabel", anchor="w").pack(side="bottom", fill="x",
+                                                                                          pady=(10, 0))
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=14, pady=(10, 0))
         self._build_search_tab()
         self._build_update_tab()
         self._build_review_tab()
 
-        self.status = tk.StringVar()
-        ttk.Label(self, textvariable=self.status, style="Status.TLabel", anchor="w").pack(fill="x", pady=(10, 0))
         self.status.set(f"DB  {self.db_path}     WORKSPACE  {self.ws}     v{VERSION}")
         self.refresh_status()
         th.dark_title_bar(self)
+        if self.settings.get("show_scale_bar"):
+            self.toggle_scale_bar(True)
         self.after(100, self._drain_queue)
         self._tick()
 
@@ -189,6 +215,75 @@ class PricerApp(tk.Tk):
     def report_callback_exception(self, exc, val, tb) -> None:  # noqa: D401 - Tk hook
         """Show unexpected errors instead of failing silently in the windowed app."""
         messagebox.showerror(APP_TITLE, f"Something went wrong:\n\n{exc.__name__}: {val}", parent=self)
+
+    # ----------------------------------------------------------------- main menu and scaling bar
+    def _build_menu(self) -> None:
+        strip = ttk.Frame(self, style="Menu.TFrame", padding=(6, 2))
+        strip.pack(fill="x")
+        menu_opts = dict(tearoff=0, bg=th.PANEL_2, fg=th.TEXT, activebackground=th.ACCENT_DIM,
+                         activeforeground=th.ACCENT, selectcolor=th.ACCENT, bd=0, font=self.f["ui"])
+
+        file_btn = ttk.Menubutton(strip, text="File", style="Menu.TMenubutton")
+        fm = tk.Menu(file_btn, **menu_opts)
+        fm.add_command(label="Open inputs folder", command=lambda: open_path(self.ws / "inputs"))
+        fm.add_command(label="Open reports folder", command=lambda: open_path(self.ws / "reports"))
+        fm.add_command(label="Open latest report", command=self._open_report)
+        fm.add_separator()
+        fm.add_command(label="Exit", command=self.destroy)
+        file_btn["menu"] = fm
+        file_btn.pack(side="left")
+
+        view_btn = ttk.Menubutton(strip, text="View", style="Menu.TMenubutton")
+        vm = tk.Menu(view_btn, **menu_opts)
+        self.scale_bar_var = tk.BooleanVar(value=False)
+        vm.add_checkbutton(label="Scaling bar", variable=self.scale_bar_var,
+                           command=lambda: self.toggle_scale_bar(self.scale_bar_var.get()))
+        vm.add_separator()
+        vm.add_command(label="Zoom in", accelerator="Ctrl +", command=lambda: self.set_ui_scale(self.scale + 0.1))
+        vm.add_command(label="Zoom out", accelerator="Ctrl -", command=lambda: self.set_ui_scale(self.scale - 0.1))
+        vm.add_command(label="Actual size (100%)", accelerator="Ctrl 0", command=lambda: self.set_ui_scale(1.0))
+        view_btn["menu"] = vm
+        view_btn.pack(side="left")
+
+        for keys, delta in (("<Control-equal>", 0.1), ("<Control-plus>", 0.1), ("<Control-KP_Add>", 0.1),
+                            ("<Control-minus>", -0.1), ("<Control-KP_Subtract>", -0.1)):
+            self.bind_all(keys, lambda _e, d=delta: self.set_ui_scale(self.scale + d))
+        self.bind_all("<Control-0>", lambda _e: self.set_ui_scale(1.0))
+
+    def _build_scale_bar(self) -> None:
+        bar = ttk.Frame(self, style="Bar.TFrame", padding=(18, 6))
+        ttk.Label(bar, text="INTERFACE SCALE", style="PanelSection.TLabel").pack(side="left", padx=(0, 12))
+        ttk.Button(bar, text="−", width=3, command=lambda: self.set_ui_scale(self.scale - 0.1)).pack(side="left")
+        self.scale_var = tk.DoubleVar(value=self.scale * 100)
+        sl = ttk.Scale(bar, from_=th.MIN_SCALE * 100, to=th.MAX_SCALE * 100, variable=self.scale_var,
+                       orient="horizontal", length=260)
+        sl.pack(side="left", padx=8)
+        sl.bind("<ButtonRelease-1>", lambda _e: self.set_ui_scale(self.scale_var.get() / 100))
+        ttk.Button(bar, text="+", width=3, command=lambda: self.set_ui_scale(self.scale + 0.1)).pack(side="left")
+        self.scale_text = tk.StringVar()
+        ttk.Label(bar, textvariable=self.scale_text, style="Clock.TLabel", width=6).pack(side="left", padx=(12, 0))
+        ttk.Button(bar, text="Reset", style="Ghost.TButton", command=lambda: self.set_ui_scale(1.0)).pack(side="left")
+        ttk.Button(bar, text="✕", style="Ghost.TButton", width=3,
+                   command=lambda: self.toggle_scale_bar(False)).pack(side="right")
+        self.scale_bar = bar
+        self.scale_text.set(f"{round(self.scale * 100)}%")
+
+    def toggle_scale_bar(self, show: bool) -> None:
+        self.scale_bar_var.set(show)
+        if show:
+            self.scale_bar.pack(fill="x", after=self.progress)
+        else:
+            self.scale_bar.pack_forget()
+        self.settings["show_scale_bar"] = show
+        save_settings(self.settings)
+
+    def set_ui_scale(self, scale: float) -> None:
+        """Resize the whole interface (fonts, table rows) and remember it for next time."""
+        self.scale = th.set_scale(self, self.f, round(scale * 20) / 20)  # steps of 5%
+        self.scale_var.set(self.scale * 100)
+        self.scale_text.set(f"{round(self.scale * 100)}%")
+        self.settings["scale"] = self.scale
+        save_settings(self.settings)
 
     # ----------------------------------------------------------------- header: wordmark, KPIs, state, clock
     def _build_header(self) -> None:
@@ -420,7 +515,7 @@ class PricerApp(tk.Tk):
         self.nb.add(f, text="PRICE BOARD")
         top = ttk.Frame(f)
         top.pack(fill="x")
-        ttk.Label(top, text="\u2315", font=(self.f["ui"][0], 16), foreground=th.ACCENT).pack(side="left", padx=(2, 8))
+        ttk.Label(top, text="\u2315", font=self.f["icon"], foreground=th.ACCENT).pack(side="left", padx=(2, 8))
         self.search_var = tk.StringVar()
         e = ttk.Entry(top, textvariable=self.search_var, style="Command.TEntry", font=self.f["mono"])
         e.pack(side="left", fill="x", expand=True)

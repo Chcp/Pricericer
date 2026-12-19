@@ -26,6 +26,9 @@ A self-contained Windows app (no Python needed to run it) with three tabs:
 | Search | Every store's buy and sell price for each printing and finish. Click a column heading to sort. |
 | Review matches | The listings the matcher was unsure about: Accept suggestion, Choose printing (searches the catalogue) or No match. Select several rows with Ctrl/Shift. |
 
+**View > Scaling bar** shows a slider (75% to 200%) that resizes the whole interface; Ctrl +, Ctrl - and
+Ctrl 0 do the same from the keyboard. The size you choose is remembered.
+
 The packaged app keeps its `inputs` and `reports` folders in `Documents\Pricer` (run from source, it uses
 this repository's folders). The database stays at `%LOCALAPPDATA%\Pricer\pricer.db`, shared with the command line.
 

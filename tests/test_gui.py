@@ -85,3 +85,19 @@ def test_rematch_job_finishes(app):
             break
     assert "done" in kinds and "error" not in kinds
     assert list((app.ws / "reports").glob("match_report_*.md"))
+
+
+def test_scale_bar_and_zoom(app):
+    base = app.f["mono"].cget("size")
+    app.set_ui_scale(1.5)
+    assert app.scale == 1.5
+    assert app.f["mono"].cget("size") > base
+    assert gui.load_settings()["scale"] == 1.5          # remembered for next launch
+    app.set_ui_scale(9)                                  # clamped to the maximum
+    assert app.scale == gui.th.MAX_SCALE
+    app.toggle_scale_bar(True)
+    assert app.scale_bar.winfo_manager() == "pack" and gui.load_settings()["show_scale_bar"] is True
+    app.toggle_scale_bar(False)
+    assert app.scale_bar.winfo_manager() == ""
+    app.set_ui_scale(1.0)
+    assert app.f["mono"].cget("size") == base

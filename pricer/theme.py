@@ -23,18 +23,38 @@ DOWN = "#F2545B"      # asks / errors
 WARN = "#F5B83D"
 
 
-def fonts(root: tk.Misc) -> dict[str, tuple]:
+# Font roles at 100% scale: (family kind, size in points, bold). Sizes are scaled by set_scale().
+FONT_SPECS = {
+    "ui": ("ui", 10, False), "ui_b": ("ui", 10, True), "small": ("ui", 8, True), "title": ("ui", 15, True),
+    "icon": ("ui", 16, False), "mono": ("mono", 10, False), "mono_b": ("mono", 10, True),
+    "kpi": ("mono", 17, True), "mono_s": ("mono", 9, False),
+}
+ROW_HEIGHT = 26
+MIN_SCALE, MAX_SCALE = 0.75, 2.0
+
+
+def fonts(root: tk.Misc) -> dict[str, tkfont.Font]:
+    """Named fonts, so resizing one updates every widget that uses it."""
     families = set(tkfont.families(root))
     ui = next((f for f in ("Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "Arial") if f in families), "TkDefaultFont")
     mono = next((f for f in ("Cascadia Mono", "JetBrains Mono", "Consolas", "Menlo", "Courier New") if f in families),
                 "TkFixedFont")
-    return {
-        "ui": (ui, 10), "ui_b": (ui, 10, "bold"), "small": (ui, 8, "bold"), "title": (ui, 15, "bold"),
-        "mono": (mono, 10), "mono_b": (mono, 10, "bold"), "kpi": (mono, 17, "bold"), "mono_s": (mono, 9),
-    }
+    fam = {"ui": ui, "mono": mono}
+    return {name: tkfont.Font(root, family=fam[kind], size=size, weight="bold" if bold else "normal")
+            for name, (kind, size, bold) in FONT_SPECS.items()}
 
 
-def apply(root: tk.Tk) -> dict[str, tuple]:
+def set_scale(root: tk.Misc, f: dict[str, tkfont.Font], scale: float) -> float:
+    """Resize every themed font and the table row height. Returns the scale actually applied."""
+    scale = max(MIN_SCALE, min(MAX_SCALE, round(scale, 2)))
+    for name, (_kind, size, _bold) in FONT_SPECS.items():
+        f[name].configure(size=max(6, round(size * scale)))
+    s = ttk.Style(root)
+    s.configure("Treeview", rowheight=round(ROW_HEIGHT * scale))
+    return scale
+
+
+def apply(root: tk.Tk) -> dict[str, tkfont.Font]:
     f = fonts(root)
     root.configure(bg=BG)
     root.option_add("*TCombobox*Listbox.background", PANEL_2)
@@ -101,7 +121,7 @@ def apply(root: tk.Tk) -> dict[str, tuple]:
           lightcolor=[("selected", ACCENT)], bordercolor=[("selected", PANEL)])
 
     # Tables: dense rows, mono numbers, hairline headings.
-    s.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT, rowheight=26,
+    s.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT, rowheight=ROW_HEIGHT,
                 bordercolor=LINE, lightcolor=PANEL, darkcolor=PANEL, font=f["mono"])
     s.map("Treeview", background=[("selected", ACCENT_DIM)], foreground=[("selected", ACCENT)])
     s.configure("Treeview.Heading", background=RAISED, foreground=MUTED, font=f["small"], relief="flat",
@@ -115,6 +135,16 @@ def apply(root: tk.Tk) -> dict[str, tuple]:
                     lightcolor=RAISED, darkcolor=RAISED, arrowcolor=MUTED, gripcount=0)
         s.map(f"{orient}.TScrollbar", background=[("active", "#2A3546")])
     s.configure("TSeparator", background=LINE)
+
+    # Main menu strip and the scaling slider.
+    s.configure("Menu.TFrame", background=BG)
+    s.configure("Menu.TMenubutton", background=BG, foreground=MUTED, padding=(10, 4), relief="flat",
+                borderwidth=0, arrowsize=0, lightcolor=BG, darkcolor=BG, bordercolor=BG, font=f["ui"])
+    s.map("Menu.TMenubutton", background=[("active", PANEL_2), ("pressed", PANEL_2)],
+          foreground=[("active", TEXT), ("pressed", ACCENT)])
+    s.configure("Horizontal.TScale", background=ACCENT, troughcolor=RAISED, bordercolor=PANEL,
+                lightcolor=ACCENT, darkcolor=ACCENT, sliderthickness=14, gripcount=0)
+    s.map("Horizontal.TScale", background=[("active", "#4FE6D5")])
     return f
 
 
