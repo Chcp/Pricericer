@@ -16,6 +16,9 @@ dev = ["pytest>=7"]
 [project.scripts]
 pricer = "pricer.cli:main"
 
+[project.gui-scripts]
+pricer-gui = "pricer.gui:main"
+
 [tool.setuptools.packages.find]
 include = ["pricer*"]
 

@@ -15,15 +15,18 @@ def default_db_path() -> Path:
     return data_dir() / "pricer.db"
 
 
-def connect(path: str | Path | None = None) -> sqlite3.Connection:
+def connect(path: str | Path | None = None, init: bool = True) -> sqlite3.Connection:
+    """Open the database. init=False skips schema setup, which writes, so a reader never
+    waits for the write lock while another connection (e.g. a running update) holds it."""
     path = Path(path) if path else default_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
-    con.execute("PRAGMA journal_mode = WAL")
-    con.execute("PRAGMA synchronous = NORMAL")
-    init_schema(con)
+    if init:
+        con.execute("PRAGMA journal_mode = WAL")
+        con.execute("PRAGMA synchronous = NORMAL")
+        init_schema(con)
     return con
 
 

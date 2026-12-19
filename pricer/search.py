@@ -55,6 +55,7 @@ def format_results(results: list[dict]) -> str:
                 if side in sides:
                     price, qty, cur = sides[side]
                     q = "" if qty is None else (f" (stock {qty})" if side == "sell" else f" (buys {qty})")
-                    parts.append(f"{side.replace('_', ' ')} {cur} {price:.2f}{q}")
+                    shown = "-" if price is None else f"{cur} {price:.2f}"
+                    parts.append(f"{side.replace('_', ' ')} {shown}{q}")
             lines.append(f"    {site:<12} " + " | ".join(parts))
     return "\n".join(lines)

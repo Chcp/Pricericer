@@ -16,6 +16,28 @@ This is **Phase 1 (Foundation)** of the design in
 
 Collectors (scrapers), the Pricer search UI, FX, alerts and weekly scheduling come in later phases.
 
+## Desktop app: Pricer.exe
+
+A self-contained Windows app (no Python needed to run it) with three tabs:
+
+| Tab | What it does |
+| --- | --- |
+| Update prices | Pick the store CSVs (or drop them in the inputs folder), then Full refresh, Import + match, or Re-match. Progress shows in the log. |
+| Search | Every store's buy and sell price for each printing and finish. Click a column heading to sort. |
+| Review matches | The listings the matcher was unsure about: Accept suggestion, Choose printing (searches the catalogue) or No match. Select several rows with Ctrl/Shift. |
+
+The packaged app keeps its `inputs` and `reports` folders in `Documents\Pricer` (run from source, it uses
+this repository's folders). The database stays at `%LOCALAPPDATA%\Pricer\pricer.db`, shared with the command line.
+
+Build it (needs Python 3.10+ once, for building only):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build_exe.ps1 -Shortcut
+```
+
+This makes `dist\Pricer.exe` and, with `-Shortcut`, a Pricer shortcut on your Desktop. From source you can
+also run `py -m pricer.gui`.
+
 ## Quick start on Windows: Pricer.bat
 
 1. Install Python 3.10 or newer from [python.org](https://www.python.org/downloads/windows/)
