@@ -16,7 +16,24 @@ This is **Phase 1 (Foundation)** of the design in
 
 Collectors (scrapers), the Pricer search UI, FX, alerts and weekly scheduling come in later phases.
 
-## Install on Windows
+## Quick start on Windows: Pricer.bat
+
+1. Install Python 3.10 or newer from [python.org](https://www.python.org/downloads/windows/)
+   (tick "Add python.exe to PATH"). Nothing else is needed.
+2. Download this repository (green **Code** button > **Download ZIP**) and unzip it, or clone it.
+3. Put the store exports in the `inputs` folder with these names: `mtgmate_buylist.csv`,
+   `gameology_buylist.csv`, `goodgames_fab_sell.csv`.
+4. Double-click **Pricer.bat** and pick from the menu:
+
+   | Option | What it does |
+   | --- | --- |
+   | 1 | Full refresh: download the card catalogues, import the CSVs in `inputs`, match, write the report |
+   | 2 | Search a card: every store's buy and sell price for each printing and finish |
+   | 3 | Re-match and rewrite the report without downloading anything |
+   | 4 | Save your decisions from an edited review queue CSV |
+   | 5 / 6 / 7 | Open the latest report, the reports folder, the inputs folder |
+
+## Install on Windows (command line)
 
 1. Install Python 3.10 or newer from [python.org](https://www.python.org/downloads/windows/)
    (tick "Add python.exe to PATH").

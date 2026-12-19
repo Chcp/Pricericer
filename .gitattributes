@@ -1,0 +1,2 @@
+# keep Windows line endings in the launcher in every checkout and zip download
+*.bat -text

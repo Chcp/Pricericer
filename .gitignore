@@ -13,3 +13,7 @@ data/
 *.db-wal
 *.db-shm
 reports/
+
+# store CSVs dropped in for the launcher
+inputs/*
+!inputs/README.txt
