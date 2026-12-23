@@ -55,6 +55,18 @@ def mtg(store="ronin", title="Skullclamp [Darksteel]", variants=(("Near Mint", "
     return p
 
 
+@pytest.mark.parametrize("title, expected", [
+    ("Locust Swarm  (Mirage)", ("Locust Swarm", "Mirage", None, "nonfoil")),
+    ("Mana Leak  (Arena Promos)  - Foil", ("Mana Leak", "Arena Promos", "Foil", "foil")),
+    ("Forest (Full Art)  (Zendikar)", ("Forest", "Zendikar", "Full Art", "nonfoil")),
+    ("Plains  (Planechase (2012 Edition))", ("Plains", "Planechase (2012 Edition)", None, "nonfoil")),
+])
+def test_good_games_titles_without_a_number_or_tags(title, expected):
+    """The in-stock query gives no tags, so the set has to come from the title."""
+    (x,) = parse(BY_ID["ggadelaide"], "mtg", mtg(title=title, variants=[("NM", "1.00", "aa_bb")], kind="Magic: The Gathering TCG"))
+    assert (x.raw_title, x.raw_set, x.raw_variant, x.raw_finish) == expected
+
+
 def test_fab_editions_and_art_from_the_sku():
     def one(title, variant, sku):
         p = product(("inngames", title, "Flesh and Blood", "Flesh And Blood Single", [], [(variant, "3.00", sku)], None))

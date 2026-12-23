@@ -87,6 +87,7 @@ _SQUARE_SET = re.compile(r"\[([^\[\]]+)\]")
 _NAME_NUM_SET = re.compile(rf"^(?P<name>.+?)\s+(?P<num>(?:[A-Z0-9]{{3,4}}-)?{_NUM})(?:/\S+)?\s+\((?P<set>(?:[^()]|\([^()]*\))+)\)"
                            r"(?:\s*-\s*(?P<variant>.+))?$")
 _NAME_SET_DASH = re.compile(r"^(?P<name>.+?)\s+\((?P<set>[^()]+)\)\s{1,3}-\s+(?P<variant>.+)$")
+_NAME_SET = re.compile(r"^(?P<name>.+)\s+\((?P<set>(?:[^()]|\([^()]*\))+)\)(?:\s*-\s+(?P<variant>.+))?$")
 _PAREN_NUM_SET = re.compile(rf"\s*\(({_NUM})\)\s*\(([^()]*[^()\d][^()]*)\)\s*$")
 _RARITY = r"(?:common|uncommon|rare|mythic(?: rare)?|land|special|bonus|promo|token|basic land)"
 
@@ -111,6 +112,10 @@ class _Mtg:
         m = None if m else _NAME_NUM_SET.match(t)
         if m and "[" not in t and not _IN_SET_NUM.search(t):    # "Name 123/300 (Set) - Borderless Foil"
             self.number, self.set_name = m["num"], m["set"]
+            self.variant.append(m["variant"] or "")
+            t = m["name"]
+        elif p.get("product_type") == "Magic: The Gathering TCG" and "[" not in t and (m := _NAME_SET.match(t)):
+            self.set_name = m["set"]                            # the same style without a number: "Name  (Set)  - Foil"
             self.variant.append(m["variant"] or "")
             t = m["name"]
         else:
