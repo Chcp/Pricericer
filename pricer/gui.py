@@ -26,7 +26,7 @@ from tkinter import filedialog, messagebox, ttk
 from pricer import __version__ as VERSION
 from pricer import db
 from pricer import theme as th
-from pricer.util import norm_name
+from pricer.util import app_dir, data_dir, documents_dir, norm_name  # noqa: F401 - documents_dir re-exported
 
 APP_TITLE = "Pricer"
 
@@ -42,54 +42,17 @@ SIDES = (("sell", "Sell"), ("buy_cash", "Buy cash"), ("buy_credit", "Buy credit"
 # --------------------------------------------------------------------------- paths
 
 def workspace() -> Path:
-    """Folder holding inputs/ and reports/.
-
-    From source, or the packaged exe in the repository's dist folder: the repository folder, so
-    Pricer.bat, the CLI and the app share the same inputs and reports. A packaged exe anywhere
-    else: Documents\\Pricer.
-    """
+    """Folder holding inputs/, reports/ and data/ (see util.app_dir)."""
     env = os.environ.get("PRICER_WORKSPACE")
-    if env:
-        p = Path(env)
-    elif getattr(sys, "frozen", False):
-        repo = Path(sys.executable).resolve().parent.parent  # dist\Pricer.exe inside the repository
-        p = repo if (repo / "pyproject.toml").is_file() and (repo / "inputs").is_dir() else documents_dir() / "Pricer"
-    else:
-        p = Path(__file__).resolve().parents[1]
+    p = Path(env) if env else app_dir()
     try:
         for sub in ("inputs", "reports"):
             (p / sub).mkdir(parents=True, exist_ok=True)
     except OSError:  # e.g. Controlled Folder Access blocks Documents: fall back to app data
-        from pricer.util import data_dir
-
         p = data_dir()
         for sub in ("inputs", "reports"):
             (p / sub).mkdir(parents=True, exist_ok=True)
     return p
-
-
-def documents_dir() -> Path:
-    """The user's real Documents folder (follows OneDrive / redirected Documents on Windows)."""
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            class GUID(ctypes.Structure):
-                _fields_ = [("d1", wintypes.DWORD), ("d2", wintypes.WORD), ("d3", wintypes.WORD),
-                            ("d4", ctypes.c_ubyte * 8)]
-
-            # FOLDERID_Documents {FDD39AD0-238F-46AF-ADB4-6C85480369C7}
-            fid = GUID(0xFDD39AD0, 0x238F, 0x46AF, (ctypes.c_ubyte * 8)(0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7))
-            out = ctypes.c_wchar_p()
-            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(fid), 0, None, ctypes.byref(out)) == 0:
-                path = out.value
-                ctypes.windll.ole32.CoTaskMemFree(out)
-                if path:
-                    return Path(path)
-        except Exception:
-            pass
-    return Path.home() / "Documents"
 
 
 def open_path(path: Path) -> None:
@@ -139,8 +102,6 @@ def db_counts(con: sqlite3.Connection) -> dict:
 
 
 def settings_path() -> Path:
-    from pricer.util import data_dir
-
     return data_dir() / "settings.json"
 
 
@@ -205,8 +166,18 @@ class PricerApp(tk.Tk):
         th.dark_title_bar(self)
         if self.settings.get("show_scale_bar"):
             self.toggle_scale_bar(True)
+        self._upgrade_notice()
         self.after(100, self._drain_queue)
         self._tick()
+
+    def _upgrade_notice(self) -> None:
+        """After an upgrade from 0.1: say what one Full refresh will put right."""
+        con = self._read_con()
+        old_mtg = con.execute("SELECT EXISTS (SELECT 1 FROM printing WHERE game = 'mtg') AND NOT EXISTS "
+                              "(SELECT 1 FROM printing WHERE multiverse_ids IS NOT NULL)").fetchone()[0]
+        con.close()
+        if old_mtg:
+            self.search_info.set("Run DATA FEED > FULL REFRESH once: it adds Multiverse IDs and MTG Mate's buy quantities.")
 
     def _read_con(self) -> sqlite3.Connection:
         """Connection for GUI reads and review saves: no schema writes, so it never blocks on a running job."""
@@ -361,7 +332,8 @@ class PricerApp(tk.Tk):
             ttk.Button(files, text="Clear", style="Ghost.TButton", command=lambda v=v: v.set("")).grid(row=row, column=3)
         files.columnconfigure(1, weight=1)
         ttk.Label(files, style="PanelMuted.TLabel",
-                  text=f"Files with these names in {self.ws / 'inputs'} load automatically. Blank feeds are skipped.") \
+                  text=f"Files with these names in {self.ws / 'inputs'} load automatically, "
+                       "with any _part2, _part3 ... files beside them. Blank feeds are skipped.") \
             .grid(row=len(SOURCES), column=0, columnspan=4, sticky="w", pady=(8, 0))
 
         acts = ttk.Frame(f, padding=(0, 12))
@@ -431,8 +403,8 @@ class PricerApp(tk.Tk):
             empty = self._empty_catalogues()
             if empty:
                 names = " and ".join({"mtg": "MTG", "fab": "FaB"}[g] for g in empty)
-                if not messagebox.askyesno(APP_TITLE, f"The {names} card catalogue has not been downloaded yet, "
-                                           "so nothing could be matched.\n\nDownload it now as part of this run?",
+                if not messagebox.askyesno(APP_TITLE, f"The {names} card catalogue is missing, or was "
+                                           "downloaded before Multiverse IDs were added.\n\nDownload it now as part of this run?",
                                            parent=self):
                     return
                 download = set(empty)
@@ -443,7 +415,8 @@ class PricerApp(tk.Tk):
     def _empty_catalogues(self) -> list[str]:
         try:
             con = self._read_con()
-            have = {r[0] for r in con.execute("SELECT DISTINCT game FROM printing")}
+            have = {r[0] for r in con.execute("SELECT DISTINCT game FROM printing WHERE game = 'fab' "
+                                              "OR multiverse_ids IS NOT NULL")}  # MTG needs its Multiverse IDs
             con.close()
         except sqlite3.Error:
             return []
@@ -532,12 +505,12 @@ class PricerApp(tk.Tk):
         self._set_game("All", search=False)
         ttk.Button(top, text="SEARCH", style="Accent.TButton", command=self.do_search).pack(side="left", padx=(10, 0))
 
-        self.search_info = tk.StringVar(value="Type a card name and press Enter. Green rows are the best cash bid.")
+        self.search_info = tk.StringVar(value="Type a card name or Multiverse ID and press Enter. Green = best cash bid the store is still buying at.")
         ttk.Label(f, textvariable=self.search_info, style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
 
-        cols = ("card", "set", "num", "finish", "tags", "site", "sell", "buy_cash", "buy_credit")
-        heads = ("CARD", "SET", "#", "FINISH", "VARIANT", "STORE", "ASK  (SELL)", "BID  (CASH)", "BID  (CREDIT)")
-        widths = (250, 60, 60, 80, 170, 110, 130, 130, 130)
+        cols = ("card", "set", "num", "finish", "tags", "mv", "site", "sell", "buy_cash", "buy_credit")
+        heads = ("CARD", "SET", "#", "FINISH", "VARIANT", "MULTIVERSE", "STORE", "ASK  (SELL)", "BID  (CASH)", "BID  (CREDIT)")
+        widths = (230, 55, 60, 80, 140, 105, 110, 130, 120, 120)
         self.search_tree = self._tree(f, cols, heads, widths, numeric=("sell", "buy_cash", "buy_credit", "num"))
 
     def _set_game(self, g: str, search: bool = True) -> None:
@@ -548,7 +521,7 @@ class PricerApp(tk.Tk):
             self.do_search()
 
     def do_search(self) -> None:
-        from pricer.search import search
+        from pricer.search import best_bid_sites, search
 
         q = self.search_var.get().strip()
         if not q:
@@ -565,26 +538,28 @@ class PricerApp(tk.Tk):
         t.delete(*t.get_children())
         n = 0
         for d in results:
-            bids = {site: sides["buy_cash"][0] for site, sides in d["sites"].items()
-                    if "buy_cash" in sides and sides["buy_cash"][0] is not None}
-            best = max(bids.values()) if bids else None
+            best = best_bid_sites(d)
             first = True
             for site, sides in sorted(d["sites"].items()):
                 cells = []
                 for side, _label in SIDES:
                     if side in sides:
                         price, qty, cur = sides[side]
+                        if qty == 0 and side != "sell":
+                            cells.append("not buying")
+                            continue
                         extra = "" if qty is None else f"  x{qty}"
                         cells.append(("-" if price is None else f"{price:,.2f}") + extra)
                     else:
                         cells.append("")
                 tags = ["odd"] if n % 2 else []
-                if best is not None and bids.get(site) == best and len(d["sites"]) > 1:
+                if site in best and len(d["sites"]) > 1:
                     tags.append("best")  # the highest cash bid wins over the dimmed repeat-row style
                 elif not first:
                     tags.append("cont")
                 t.insert("", "end", tags=tags,
-                         values=(d["name"], d["set"], d["number"], d["finish"], _pretty_tags(d["tags"]), site.upper(),
+                         values=(d["name"], d["set"], d["number"], d["finish"], _pretty_tags(d["tags"]), d["multiverse"],
+                                 site.upper(),
                                  *cells))
                 first = False
             n += 1
@@ -734,6 +709,8 @@ def _sort_tree(t: ttk.Treeview, col: str) -> None:
             return (1, 0.0, v[0].lower())
 
     items.sort(key=key, reverse=desc)
+    if any(key(v)[0] == 0 for v in items):  # blanks and "not buying" stay below the prices either way
+        items.sort(key=lambda v: key(v)[0])
     for n, (_v, i) in enumerate(items):
         t.move(i, "", n)
         tags = [x for x in t.item(i, "tags") if x != "odd"]
@@ -815,7 +792,7 @@ def _pretty_tags(tags: str | None) -> str:
     """'extendedart,showcase' -> 'extended art, showcase'."""
     if not tags:
         return ""
-    parts = [p.strip() for p in tags.replace(";", ",").replace("|", ",").split(",") if p.strip()]
+    parts = [p.strip() for p in tags.replace(";", ",").replace("|", ",").replace(" ", ",").split(",") if p.strip()]
     return ", ".join(_TAG_WORDS.get(p, p.replace("_", " ")) for p in parts)
 
 

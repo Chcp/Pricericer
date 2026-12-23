@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from pricer.importers.common import ImportWriter, Price, RawListing, read_csv, unique_keys
+from pricer.importers.common import ImportWriter, Price, RawListing, multiverse_id, read_export, unique_keys
 from pricer.util import parse_int, parse_money
 
 SITE_ID = "gameology"
@@ -38,6 +38,7 @@ def parse_rows(rows: list[dict]) -> list[RawListing]:
             raw_collector_number=r.get("Collector #") or None,
             raw_finish=r.get("Finish"),
             raw_rarity=r.get("Rarity"),
+            multiverse_id=multiverse_id(r),
             raw={"hot_list": r.get("On hot list") or None, "set_release_date": r.get("Set release date")},
             prices=[p for p in prices if p.price is not None],
         ))
@@ -46,6 +47,6 @@ def parse_rows(rows: list[dict]) -> list[RawListing]:
 
 def run(con: sqlite3.Connection, path: str) -> dict:
     writer = ImportWriter(con, SITE_ID, GAME, source=str(path))
-    for item in parse_rows(read_csv(path)):
+    for item in parse_rows(read_export(path)):
         writer.write(item)
     return writer.finish()

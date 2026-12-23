@@ -2,17 +2,44 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import sqlite3
 from importlib import resources
 from pathlib import Path
 
-from pricer.util import data_dir, now_iso
+from pricer import util
+from pricer.util import now_iso
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
+
+# Columns added after version 1, for databases that already exist.
+ADDED_COLUMNS = (("printing", "multiverse_ids", "TEXT"), ("listing", "raw_multiverse_id", "TEXT"))
 
 
 def default_db_path() -> Path:
-    return data_dir() / "pricer.db"
+    """data/pricer.db in the app folder. The first call copies a database from the old app-data folder."""
+    path = util.data_dir() / "pricer.db"
+    if not path.exists() and not os.environ.get("PRICER_HOME"):
+        _copy_legacy(util.legacy_data_dir(), path)
+    return path
+
+
+def _copy_legacy(old: Path, path: Path) -> None:
+    src_path = old / "pricer.db"
+    if old.resolve() == path.parent.resolve() or not src_path.is_file():
+        return
+    tmp = path.with_suffix(".copying")
+    tmp.unlink(missing_ok=True)
+    src, dst = sqlite3.connect(src_path), sqlite3.connect(tmp)
+    try:
+        src.backup(dst)  # includes rows still in the write-ahead log, which a plain file copy would lose
+    finally:
+        dst.close()
+        src.close()
+    tmp.replace(path)
+    if (old / "settings.json").is_file() and not (path.parent / "settings.json").exists():
+        shutil.copy2(old / "settings.json", path.parent / "settings.json")
 
 
 def connect(path: str | Path | None = None, init: bool = True) -> sqlite3.Connection:
@@ -33,7 +60,11 @@ def connect(path: str | Path | None = None, init: bool = True) -> sqlite3.Connec
 def init_schema(con: sqlite3.Connection) -> None:
     sql = resources.files("pricer").joinpath("schema.sql").read_text(encoding="utf-8")
     con.executescript(sql)
-    con.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+    for table, column, kind in ADDED_COLUMNS:
+        if column not in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+    con.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (SCHEMA_VERSION,))
     from pricer.sites import seed_sites
 
     seed_sites(con)

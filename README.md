@@ -29,8 +29,10 @@ A self-contained Windows app (no Python needed to run it) with three tabs:
 **View > Scaling bar** shows a slider (75% to 200%) that resizes the whole interface; Ctrl +, Ctrl - and
 Ctrl 0 do the same from the keyboard. The size you choose is remembered.
 
-The packaged app keeps its `inputs` and `reports` folders in `Documents\Pricer` (run from source, it uses
-this repository's folders). The database stays at `%LOCALAPPDATA%\Pricer\pricer.db`, shared with the command line.
+Everything lives in the app's own folder: `inputs`, `reports` and `data` (the live database, `data\pricer.db`).
+That is this repository when you run from source or from `dist\Pricer.exe`, and `Documents\Pricer` if the exe is moved
+elsewhere. The first start of 0.2 copies the old database from `%LOCALAPPDATA%\Pricer` and leaves the original alone.
+`data` is never committed to git.
 
 Build it (needs Python 3.10+ once, for building only):
 
@@ -70,7 +72,7 @@ also run `py -m pricer.gui`.
 
    No third-party packages are needed; `pricer` uses only the Python standard library.
 
-The database lives at `%LOCALAPPDATA%\Pricer\pricer.db` (set `PRICER_HOME` or pass `--db` to change it).
+The database lives at `data\pricer.db` in this folder (set `PRICER_HOME` or pass `--db` to change it).
 Downloaded catalogues are cached next to it under `catalogue\`.
 
 ## Run Phase 1
@@ -108,7 +110,7 @@ database stores a price history without weekly duplicates.
 
 | Source | File | Notes |
 | --- | --- | --- |
-| MTG Mate buylist | CSV as scraped: Set, Set code, Card, Finish, Rarity, Cash (AUD), Store credit (AUD), # they'll buy at this price, Set release date | Variant and often collector number are inside the card name, e.g. `Glen Elendra Archmage (Borderless 115)` |
+| MTG Mate buylist | CSV as scraped: Set, Set code, Card, Finish, Rarity, Cash (AUD), Store credit (AUD), # they'll buy at this price, Set release date | The quantity column may also be called `MTG Mate qty`; the import stops if neither is there. A split export (`mtgmate_buylist_part2.csv`, `_part3` ...) loads with the main file. Variant and often collector number are inside the card name, e.g. `Glen Elendra Archmage (Borderless 115)` |
 | Gameology buylist | CSV as scraped: Set, Set code, Card, Variant, Collector #, Finish, ... Gameology sell price (AUD), Gameology stock | Also gives Gameology's sell price and stock |
 | Good Games FaB | The "FaB sell prices" Google Sheet downloaded as CSV | NM/LP/MP/HP/Damaged sell prices; the Card/Printing/Set code/Finish/Qty columns are also loaded as your selling list (`my_inventory`) |
 
@@ -152,15 +154,19 @@ pricer match
 
 The matcher stops at the first rung that gives one answer:
 
-1. **Set + collector number** (0.97): from Gameology's Collector # column, or parsed out of MTG Mate
+1. **Multiverse ID** (0.99): Wizards' own database ID, whenever the store's export has a `Multiverse ID` column. It
+   outranks everything below. If the ID belongs to a card with another name, the row goes to review.
+   Many promos and tokens have no Multiverse ID, and foil and nonfoil copies can share one, so the SKU is still
+   Scryfall printing + finish underneath.
+2. **Set + collector number** (0.97): from Gameology's Collector # column, or parsed out of MTG Mate
    names such as `(Showcase 428)` or The List's `(PLS-77)`.
-2. **Set + flavour name** (0.92): Star Trek, Marvel and similar alternate names, e.g.
+3. **Set + flavour name** (0.92): Star Trek, Marvel and similar alternate names, e.g.
    `Mutavault (Galactic Menagerie)`.
-3. **Set + name + variant tags** (0.9): borderless, extended art, showcase, retro frame, full art,
+4. **Set + name + variant tags** (0.9): borderless, extended art, showcase, retro frame, full art,
    Japanese, serialised and special foils (surge, galaxy, halo, textured, ...) compared with
    Scryfall's border, frame effects and promo types. A plain listing prefers the plain printing.
    Same-frame alternate arts (basic lands) take the first printing at 0.8.
-4. **Fuzzy name within the set** (0.65, review).
+5. **Fuzzy name within the set** (0.65, review).
 
 FaB uses the card id (e.g. `ROS254`) plus foiling, edition (1st / unlimited / alpha) and art
 variation (Marvel, extended art). Sets are resolved from the site's set code, the `set_alias`

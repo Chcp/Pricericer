@@ -48,10 +48,11 @@ class Catalogue:
         self.by_name: dict[str, list[Printing]] = defaultdict(list)
         self.names_in_set: dict[str, set[str]] = defaultdict(set)
         self.by_set: dict[str, list[Printing]] = defaultdict(list)
+        self.by_multiverse: dict[str, list[Printing]] = defaultdict(list)
         self.count = 0
         for r in con.execute(
             """SELECT printing_id, set_code, collector_number, name, name_norm, front_norm, flavor_name, lang,
-                      variant_tags, finishes, edition, tcgplayer_id, pitch
+                      variant_tags, finishes, edition, tcgplayer_id, pitch, multiverse_ids
                FROM printing WHERE game = ?""",
             (game,),
         ):
@@ -73,6 +74,8 @@ class Catalogue:
                 self.by_set_number[(p.set_code, p.number_norm)].append(p)
                 self.by_number[p.number_norm].append(p)
             self.by_name[p.name_norm].append(p)
+            for mv in (r["multiverse_ids"] or "").split():
+                self.by_multiverse[mv].append(p)
             self.by_set[p.set_code].append(p)
 
     def __len__(self) -> int:

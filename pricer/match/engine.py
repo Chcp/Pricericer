@@ -10,7 +10,7 @@ from pricer.match.mtg import MtgMatcher
 from pricer.match.result import MatchResult
 from pricer.util import now_iso
 
-MATCHER_VERSION = "2"
+MATCHER_VERSION = "3"
 
 
 def load_aliases(con: sqlite3.Connection, site_id: str, game: str) -> dict[str, str]:
@@ -72,6 +72,8 @@ def match_listings(con: sqlite3.Connection, site_id: str | None = None, game: st
             kwargs = dict(raw_title=r["raw_title"], raw_set_code=r["raw_set_code"], raw_set=r["raw_set"],
                           raw_finish=r["raw_finish"], raw_variant=r["raw_variant"],
                           raw_collector_number=r["raw_collector_number"])
+            if r["game"] == "mtg":  # Flesh and Blood has no Multiverse IDs
+                kwargs["raw_multiverse_id"] = r["raw_multiverse_id"]
             res = m.match(**kwargs)
         ensure_sku(con, res, r["game"])
         con.execute(

@@ -118,7 +118,8 @@ def buy_comparison(con: sqlite3.Connection, a: str = "mtgmate", b: str = "gameol
         f"""WITH latest AS ({LATEST}),
             bids AS (SELECT l.site_id, m.sku_id, MAX(x.price) AS cash, MAX(x.qty) AS qty
                      FROM listing l JOIN listing_match m USING (listing_id) JOIN latest x USING (listing_id)
-                     WHERE m.status = 'matched' AND x.side = 'buy_cash' GROUP BY l.site_id, m.sku_id)
+                     WHERE m.status = 'matched' AND x.side = 'buy_cash' AND COALESCE(x.qty, 1) > 0
+                     GROUP BY l.site_id, m.sku_id)
         SELECT p.name, p.set_code, p.collector_number, k.finish, ba.cash AS a_cash, ba.qty AS a_qty, bb.cash AS b_cash
         FROM bids ba JOIN bids bb ON bb.sku_id = ba.sku_id AND bb.site_id = ? AND ba.site_id = ?
         JOIN sku k ON k.sku_id = ba.sku_id JOIN printing p ON p.printing_id = k.printing_id
@@ -133,7 +134,8 @@ def gap_stats(con: sqlite3.Connection, a: str = "mtgmate", b: str = "gameology")
         f"""WITH latest AS ({LATEST}),
             bids AS (SELECT l.site_id, m.sku_id, MAX(x.price) AS cash
                      FROM listing l JOIN listing_match m USING (listing_id) JOIN latest x USING (listing_id)
-                     WHERE m.status = 'matched' AND x.side = 'buy_cash' GROUP BY l.site_id, m.sku_id)
+                     WHERE m.status = 'matched' AND x.side = 'buy_cash' AND COALESCE(x.qty, 1) > 0
+                     GROUP BY l.site_id, m.sku_id)
         SELECT ba.cash AS a, bb.cash AS b FROM bids ba JOIN bids bb ON bb.sku_id = ba.sku_id
         WHERE ba.site_id = ? AND bb.site_id = ? AND ba.cash >= 1 AND bb.cash >= 1""",
         (a, b),
