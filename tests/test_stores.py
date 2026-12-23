@@ -77,6 +77,35 @@ def test_what_is_left_out():
     assert parse(store, "fab", mtg(title="Playmat with a dragon", variants=[("Default Title", "30", "MAT-1")])) == []
 
 
+def test_titles_the_first_live_run_got_wrong():
+    def mtg_one(title):
+        (x,) = parse(BY_ID["cardhub"], "mtg", mtg(title=title, variants=[("Near Mint", "5.00", "370708")]))
+        return x.raw_title, x.raw_set, x.raw_collector_number, x.raw_variant
+    assert mtg_one("Orcish Bowmasters (Borderless) (Surge Foil) (59) (The Hobbit: Eternal - Legal)") \
+        == ("Orcish Bowmasters", "The Hobbit: Eternal - Legal", "59", "Borderless, Surge Foil")
+    assert mtg_one("Patriotic Shield - Sword of Fire and Ice (Borderless) (100) (Marvel Universe Eternal-Legal)") \
+        == ("Patriotic Shield - Sword of Fire and Ice", "Marvel Universe Eternal-Legal", "100", "Borderless")
+    assert parse(BY_ID["ronin"], "mtg", mtg(title="HULK SMASH! Art Card (10) [Art Series: Marvel Super Heroes]")) == []
+
+    def fab(title):
+        p = product(("cherry", title, "FAB", "Singles", [], [("Near Mint", "3.00", "FAB-OUT057-N-COMMON-1")], None))
+        return [x.raw_title for x in parse(BY_ID["cherry"], "fab", p)]
+    assert fab("[] Bonds Of Ancestry Yellow (#OUT057) - Common - FAB Outsiders") == ["Bonds Of Ancestry (Yellow)"]
+    assert fab("[] Playset 3 3x Surging Strike Yellow (#OUT084) - Common - FAB Outsiders") == []   # a price for three
+
+
+def test_prerelease_and_promo_pack_copies_share_a_number(con, scryfall_file):
+    scryfall.load_cards(con, scryfall_file)
+    m = MtgMatcher(Catalogue(con, "mtg"))
+
+    def number(set_name):
+        r = m.match("The Book of Exalted Deeds", "PAFR", set_name, "foil", None, "4")
+        row = con.execute("SELECT collector_number FROM printing WHERE printing_id = ?", (r.printing_id,)).fetchone()
+        return r.status, row[0]
+    assert number("Adventures in the Forgotten Realms Prerelease Promos") == ("matched", "4s")
+    assert number("Promo Pack: Adventures in the Forgotten Realms") == ("matched", "4p")
+
+
 def test_conditions_share_a_listing_and_keep_the_cheapest():
     p = mtg(variants=[("Near Mint", "5.00", "DST-140-EN-NF-1"), ("Near Mint", "4.50", "DST-140-EN-NF-1"),
                       ("Lightly Played", "4.00", "DST-140-EN-NF-2"), ("Near Mint Foil", "50.00", "DST-140-EN-FO-1")])
@@ -99,6 +128,7 @@ def test_condition(text, code):
     ("Commander: Kaldheim", ("name", "kaldheim commander")), ("Universes Beyond: Fallout", ("name", "fallout")),
     ("Promo Pack: Bloomburrow", ("promos-of", "bloomburrow")), ("Magic 2015 (M15)", ("code", "m15")),
     ("The List Reprints", ("code", "plst")), ("The Hobbit: Eternal-Legal", ("code", "hoc")),
+    ("Bloomburrow Special Guests", ("code", "spg")), ("Mystery Booster", ("code", "plst")),
     ("March of the Machine: Multiverse Legends", ("name", "multiverse legends")),
 ])
 def test_store_set_names(store_name, expected):

@@ -11,6 +11,10 @@ import re
 from pricer.util import norm_name
 
 ALIASES = {
+    # Scryfall files the first Mystery Booster under The List: the cards are the same objects
+    "mystery booster": "plst",
+    "secret lair drop promos": "sld", "secret lair heads i win tails you lose": "sld",
+    "ultimate masters box topper": "puma", "marvel eternal legal": "mar", "afr and": "pafr",
     "the list reprints": "plst", "the list": "plst",
     "secret lair drop series": "sld", "secret lair series": "sld", "secret lair": "sld",
     "secret lair countdown kit": "slc", "secret lair 30th anniversary countdown kit": "slc", "secret lair showdown": "slp",
@@ -70,6 +74,8 @@ def candidates(name: str | None) -> list[tuple[str, str]]:
             out += [c for c in candidates(rest) if c not in out]
     if n.startswith("commander "):
         out.append(("name", n[len("commander "):] + " commander"))
+    if n.endswith(" special guests"):
+        out.append(("code", "spg"))
     if n.endswith(" eternal legal"):
         out.append(("name", n[: -len(" legal")]))
     if n.endswith(" promo pack"):

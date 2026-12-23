@@ -24,7 +24,7 @@ FINISHES = {"nonfoil": "nonfoil", "foil": "foil", "etched": "etched", "foil etch
             "normal": "nonfoil", "non foil": "nonfoil", "regular": "nonfoil"}
 
 # Site set codes that are not Scryfall codes. Extend in the set_alias table without code changes.
-BUILTIN_ALIASES = {"list": "plst"}
+BUILTIN_ALIASES = {"list": "plst", "psld": "sld"}
 
 
 class MtgMatcher:
@@ -87,7 +87,11 @@ class MtgMatcher:
         code = (raw_set_code or "").strip().lower()
         if code.startswith("pp"):          # Gameology "PPLCI" = promo pack printing of LCI
             tags.add("promopack")
-        if code.endswith("&"):             # Gameology "AFR&" = AFR embossed ampersand promos
+        if re.search(r"\bprerelease\b", raw_set or "", re.I):   # one collector number, two stamps: 189s and 189p
+            tags.add("prerelease")
+        elif re.search(r"\bpromo pack\b", raw_set or "", re.I):
+            tags.add("promopack")
+        if code.endswith("&") or (raw_set or "").strip().endswith("&"):             # Gameology "AFR&" = AFR embossed ampersand promos
             tags.add("embossed")
         if any(re.fullmatch(r"[A-Z0-9]{3,5}", u) for u in unknown):   # The List: original set code in Variant
             list_origin = next(u for u in unknown if re.fullmatch(r"[A-Z0-9]{3,5}", u)).lower()
@@ -129,6 +133,9 @@ class MtgMatcher:
             names += [norm_name(right), norm_name(left)]
             unknown = [*unknown, left]
         cands, used_sets = self._by_name(sets, names)
+        if not cands:                    # the store's code and set name can disagree: SPE beside "Marvel Universe"
+            by_name = [s for s in self._sets_by_store_name(raw_set) if s not in sets]
+            cands, used_sets = self._by_name(by_name, names)
         if not cands:
             cands, used_sets = self._by_name(self.related_sets(sets), names)
 

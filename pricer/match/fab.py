@@ -76,7 +76,8 @@ class FabMatcher:
 
         method, conf, reason = "set+number", 0.95, ""
         cands = self.cat.by_number.get(number.lower(), []) if number else []
-        if cands and name_norm and not any(p.name_norm == name_norm for p in cands):
+        faces = {norm_name(f) for f in re.split(r"\s*//\s*", card_name or clean_name(raw_title))} | {name_norm}
+        if cands and name_norm and not any(faces & {p.name_norm, *p.name_norm.split(" // ")} for p in cands):
             reason = f"name differs from catalogue ({cands[0].name})"
             conf = 0.75
         if not cands:

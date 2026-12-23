@@ -87,6 +87,7 @@ _SQUARE_SET = re.compile(r"\[([^\[\]]+)\]")
 _NAME_NUM_SET = re.compile(rf"^(?P<name>.+?)\s+(?P<num>(?:[A-Z0-9]{{3,4}}-)?{_NUM})(?:/\S+)?\s+\((?P<set>(?:[^()]|\([^()]*\))+)\)"
                            r"(?:\s*-\s*(?P<variant>.+))?$")
 _NAME_SET_DASH = re.compile(r"^(?P<name>.+?)\s+\((?P<set>[^()]+)\)\s{1,3}-\s+(?P<variant>.+)$")
+_PAREN_NUM_SET = re.compile(rf"\s*\(({_NUM})\)\s*\(([^()]*[^()\d][^()]*)\)\s*$")
 _RARITY = r"(?:common|uncommon|rare|mythic(?: rare)?|land|special|bonus|promo|token|basic land)"
 
 
@@ -103,7 +104,11 @@ class _Mtg:
         m = re.search(rf"\s+-\s+{_RARITY}\s+-\s+(normal|foil|etched(?: foil)?)$", t, re.I)
         if m:                                                   # "... - Set - Rare - Normal"
             t = t[:m.start()]
-        m = _NAME_NUM_SET.match(t)
+        m = _PAREN_NUM_SET.search(t)
+        if m:                                                   # "Name (Showcase) (519) (Set)"
+            self.number, self.set_name = m.group(1), m.group(2).strip()
+            t = t[:m.start()]
+        m = None if m else _NAME_NUM_SET.match(t)
         if m and "[" not in t and not _IN_SET_NUM.search(t):    # "Name 123/300 (Set) - Borderless Foil"
             self.number, self.set_name = m["num"], m["set"]
             self.variant.append(m["variant"] or "")
@@ -120,15 +125,13 @@ class _Mtg:
                 if tail:
                     self.variant.append(tail)
                 t = t[:t.index("[")].strip() or t.rsplit("]", 1)[1].strip()
-            else:
+            elif not self.set_name:
                 t = self._dash_set(t, p, tags)
         # whatever is still in brackets after the name describes the printing
         m = re.match(r"^(.+?)\s*((?:\([^()]*\)\s*)+)$", t)
         if m:
             groups = re.findall(r"\(([^()]*)\)", m.group(2))
             t = m.group(1)
-            if not self.set_name and len(groups) > 1 and re.fullmatch(_NUM, groups[-2].strip()):
-                self.set_name = groups.pop()                    # "Name (Showcase) (519) (Set)"
             if not self.number:
                 self.number = next((g.strip() for g in groups if re.fullmatch(_NUM, g.strip())), None)
             groups = [g for g in groups if not re.fullmatch(_NUM, g.strip())]
@@ -202,7 +205,7 @@ def parse_mtg(store: Store, p: dict) -> list[RawListing]:
     if _NOT_SINGLES.search(kind) or _OTHER_GAMES.search(f"{kind} {p.get('vendor') or ''}"):
         return []
     title = p.get("title") or ""
-    if re.search(r"\b(?:signed|graded|psa \d+|bgs|cgc|artist proof|misprint|double[- ]sided token)\b", title, re.I) or _foreign_title(title):
+    if re.search(r"\b(?:signed|graded|psa \d+|bgs|cgc|artist proof|misprint|double[- ]sided token|art card|oversized?)\b", title, re.I) or _foreign_title(title):
         return []
     base = _Mtg(p, tags)
     out: dict[str, RawListing] = {}
@@ -286,15 +289,18 @@ def parse_fab(store: Store, p: dict) -> list[RawListing]:
     if _NOT_SINGLES.search(kind):
         return []
     title = re.sub(r"\s+", " ", p.get("title") or "").strip()
-    if re.search(r"\b(?:signed|graded|psa \d+|bgs|cgc)\b", title, re.I) or _foreign_title(title):
+    if re.search(r"\b(?:signed|graded|psa \d+|bgs|cgc|playset|\d+x)\b", title, re.I) or _foreign_title(title):
         return []
     skus = " ".join((v.get("sku") or "") for v in p.get("variants") or []).upper()
     m = _FAB_ID.search(title.upper()) or _FAB_ID.search(skus)
     if not m:
         return []
     number = m.group(1)
-    pitch = re.search(r"\((red|yellow|blue)\)", title, re.I)
     name = _fab_name(title)
+    pitch = re.search(r"\((red|yellow|blue)\)", title, re.I)
+    if not pitch:                                              # "Bonds Of Ancestry Yellow"
+        pitch = re.search(r"\s(red|yellow|blue)$", name, re.I)
+        name = name[:pitch.start()] if pitch else name
     whole = parse_text(title, _tag_value(tags, "Printing"))
     out: dict[str, RawListing] = {}
     for v in p.get("variants") or []:

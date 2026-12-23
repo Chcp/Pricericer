@@ -88,7 +88,10 @@ class Client:
             yield page, products
 
     def collection_size(self, handle: str) -> int | None:
-        n = (self.get(f"/collections/{handle}.json").get("collection") or {}).get("products_count")
+        try:
+            n = (self.get(f"/collections/{handle}.json").get("collection") or {}).get("products_count")
+        except StoreError:             # the built-in "all" collection has no page of its own
+            return None
         return n if isinstance(n, int) else None
 
     def set_collections(self, set_names: set[str]) -> list[str]:
