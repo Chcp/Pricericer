@@ -119,14 +119,20 @@ def cmd_search(args) -> int:
 def cmd_stores(args) -> int:
     from pricer.stores import STORES
 
+    from pricer.scrape.slow import SLOW_STORES
+
     for s in STORES:
         games = "+".join(g for g, c in (("MTG", s.mtg), ("FaB", s.fab)) if c)
         print(f"{s.site_id:<14} {s.name:<26} {games:<8} {s.host}{'   ' + s.notes if s.notes else ''}")
-    print(f"{len(STORES)} stores")
+    for s in SLOW_STORES:
+        print(f"{s.site_id:<14} {s.name:<26} {'MTG':<8} {s.host}   Read a set at a time, {s.interval:.0f} s apart.")
+    print(f"{len(STORES) + len(SLOW_STORES)} stores")
     return 0
 
 
 CATALOGUE_MAX_AGE_DAYS = 6
+SLOW_MINUTES = 15                   # for the stores that want long pauses, when a person is waiting for the update
+SLOW_MINUTES_UNATTENDED = 13 * 60   # the weekly run has all day: MTG Mate alone needs about 12 hours
 
 
 def _stale_catalogues(con, games) -> list[str]:
@@ -143,6 +149,7 @@ def _stale_catalogues(con, games) -> list[str]:
 def cmd_update_stores(args) -> int:
     """Collect sale prices from the stores, then match what is new."""
     from pricer.match.engine import match_listings
+    from pricer.scrape.slow import SLOW_STORES, update_slow_stores
     from pricer.scrape.update import GAMES, update_stores
 
     con = _con(args)
@@ -155,17 +162,30 @@ def cmd_update_stores(args) -> int:
                 if not con.execute("SELECT 1 FROM printing WHERE game = ? LIMIT 1", (g,)).fetchone():
                     raise
                 print(f"  could not download it ({e}); using the one already here")
-    print("Reading the stores, about one page a second each. This takes a while.", flush=True)
-    results = update_stores(con, args.store, games, max_pages=args.max_pages)
-    r = match_listings(con, rematch=False, retry_open=True)
-    ok = [x for x in results if x.products]
+    slow = [s for s in SLOW_STORES if (not args.store or s.site_id in args.store) and "mtg" in games]
+    if args.max_pages < 100 and not args.store:                     # a quick test
+        slow = []
+    fast = [s for s in args.store or [] if s not in {x.site_id for x in SLOW_STORES}]
+    results, r = [], {"matched": 0, "review": 0, "unmatched": 0}
+    if fast or not args.store:
+        print("Reading the stores, about one page a second each. This takes a while.", flush=True)
+        results += update_stores(con, fast, games, max_pages=args.max_pages)
+        r = match_listings(con, rematch=False, retry_open=True)      # so these can be searched already
+    if slow and args.slow_minutes > 0:
+        hours = f"{args.slow_minutes / 60:.0f} hours" if args.slow_minutes > 90 else f"{args.slow_minutes:.0f} minutes"
+        print(f"Reading {' and '.join(s.name for s in slow)}, which ask for long pauses: up to {hours}, oldest prices first.",
+              flush=True)
+        results += update_slow_stores(con, args.slow_minutes, slow)
+        more = match_listings(con, rematch=False)
+        r = {k: r[k] + more[k] for k in ("matched", "review", "unmatched")}
+    ok = [x for x in results if x.listings]
     offers = sum(x.listings for x in results)
     print(f"\n{offers:,} cards in stock at {len({x.store.site_id for x in ok})} stores. "
           f"{r['matched']:,} newly matched to a printing, {r['review']:,} to review, {r['unmatched']:,} unmatched.")
-    failed = sorted({x.store.name for x in results if not x.products})
+    failed = sorted({x.store.name for x in results if not x.listings and x.problems})
     if failed:
         print(f"Not read this time (their last known prices are kept): {', '.join(failed)}")
-    return 0 if ok else 1
+    return 0 if ok or not failed else 1
 
 
 def cmd_phase1(args) -> int:
@@ -242,6 +262,8 @@ def build_parser() -> argparse.ArgumentParser:
     u.add_argument("--game", choices=["mtg", "fab"])
     u.add_argument("--max-pages", type=int, default=100, help="stop each collection after this many pages of 250 (a quick test)")
     u.add_argument("--no-catalogue", action="store_true", help="do not refresh card catalogues older than 6 days")
+    u.add_argument("--slow-minutes", type=float, default=SLOW_MINUTES,
+                   help="time for MTG Mate and MagicCards.com.au, which are read a set at a time (default %(default)s; 0 = skip)")
     u.set_defaults(func=cmd_update_stores)
 
     ph = sub.add_parser("phase1", help="load catalogues, import CSVs, match and report in one go")

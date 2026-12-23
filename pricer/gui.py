@@ -27,6 +27,7 @@ from tkinter import filedialog, messagebox, ttk
 from pricer import __version__ as VERSION
 from pricer import db, schedule
 from pricer import theme as th
+from pricer.scrape.slow import SLOW_STORES
 from pricer.stores import STORES
 from pricer.util import app_dir, data_dir, documents_dir, norm_name  # noqa: F401 - documents_dir re-exported
 
@@ -348,7 +349,7 @@ class PricerApp(tk.Tk):
                        "with any _part2, _part3 ... files beside them. Blank feeds are skipped.") \
             .grid(row=len(SOURCES), column=0, columnspan=4, sticky="w", pady=(8, 0))
 
-        shops = self._panel(f, f"Store sale prices  /  {len(STORES)} Australian stores", fill="x", pady=(12, 0))
+        shops = self._panel(f, f"Store sale prices  /  {len(STORES) + len(SLOW_STORES)} Australian stores", fill="x", pady=(12, 0))
         stores_btn = ttk.Button(shops, text="\u21bb  UPDATE STORE PRICES", style="Accent.TButton",
                                 command=lambda: self.run_job("stores"))
         stores_btn.pack(side="left")
@@ -475,7 +476,7 @@ class PricerApp(tk.Tk):
             with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
                 out = str(self.ws / "reports")
                 if kind == "stores":
-                    cli.cmd_update_stores(_store_args(self.db_path))
+                    cli.cmd_update_stores(_store_args(self.db_path, cli.SLOW_MINUTES))
                 elif kind == "rematch":
                     ns = argparse.Namespace(db=str(self.db_path), site=None, game=None, new_only=False, out=out)
                     cli.cmd_match(ns)
@@ -949,8 +950,9 @@ def _guess_name(title: str) -> str:
     return " ".join("".join(out).split())
 
 
-def _store_args(db_path) -> argparse.Namespace:
-    return argparse.Namespace(db=str(db_path), store=None, game=None, max_pages=100, no_catalogue=False)
+def _store_args(db_path, slow_minutes: float) -> argparse.Namespace:
+    return argparse.Namespace(db=str(db_path), store=None, game=None, max_pages=100, no_catalogue=False,
+                              slow_minutes=slow_minutes)
 
 
 def update_stores_unattended() -> int:
@@ -961,7 +963,7 @@ def update_stores_unattended() -> int:
             contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         print(f"Store update started {dt.datetime.now():%Y-%m-%d %H:%M}")
         try:
-            code = cli.cmd_update_stores(_store_args(db.default_db_path()))
+            code = cli.cmd_update_stores(_store_args(db.default_db_path(), cli.SLOW_MINUTES_UNATTENDED))
         except Exception:
             traceback.print_exc()
             code = 1

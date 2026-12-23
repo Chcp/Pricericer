@@ -85,6 +85,13 @@ MTG = [
 ]
 
 FAB = [
+    ("flukeandbox", "Barraging Brawnhide (Red) (WTR176)  1st Edition Rainbow Foil", "Flesh and Blood",
+     "Flesh And Blood Single", [], [("Near Mint", "8.00", "FAB-WTR176-1ERF-DOQSV75HRA-1")],
+     [("WTR", "176", "rainbow", {"NM": 8.0})]),
+    ("flukeandbox", "Overblast (Yellow) (CRU113)  Unlimited Edition", "Flesh and Blood", "Flesh And Blood Single", [],
+     [("Near Mint", "1.00", "FAB-CRU113-UEN-MHYRKXVKS2-1")], [("CRU", "113", "standard", {"NM": 1.0})]),
+    ("flukeandbox", "Forked Lightning (1HP310)", "Flesh and Blood", "Flesh And Blood Single", [],
+     [("Near Mint", "5.00", "FAB-1HP310-N-TGOHUD1RMX-1")], [("1HP", "310", "standard", {"NM": 5.0})]),
     ("fabwombat", "Break Stature (Yellow) MPG014 (Mastery Pack Guardian)", "FAB Wombat", "Type",
      ["Majestic", "Mastery Pack Guardian"], [("Default Title", "2.00", "break-stature-S-N-MPG014")],
      [("MPG", "014", "standard", {"ANY": 2.0})]),

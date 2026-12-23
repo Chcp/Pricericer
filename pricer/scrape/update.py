@@ -14,7 +14,7 @@ from typing import Callable, Iterable
 
 from pricer.importers.common import ImportWriter
 from pricer.scrape.parse import parse
-from pricer.scrape.shopify import MAX_PAGES, PAGE_SIZE, Client, CollectionGone, Stopped, StoreError
+from pricer.scrape.shopify import MAX_PAGES, PAGE_SIZE, Client, CollectionGone, QueryRefused, Stopped, StoreError
 from pricer.stores import STORES, Store
 
 WORKERS = 6
@@ -57,19 +57,35 @@ def _read_store(client: Client, games: Iterable[str], max_pages: int, set_names:
             continue
         seen: set[int] = set()
         complete, problems, listed = True, [], None
+
+        def take(products):
+            fresh = [p for p in products if p.get("id") not in seen]
+            seen.update(p["id"] for p in fresh)
+            emit("page", store, game, ([p["id"] for p in fresh], [x for p in fresh for x in parse(store, game, p)]))
         waiting = list(handles)
         expanded = False
         if down:
             complete = False
             problems.append(down)
+        types = store.mtg_types if game == "mtg" else store.fab_types
+        if types and not down:
+            try:
+                for kind in types:
+                    for _page, products in client.in_stock(kind, max_pages if max_pages < MAX_PAGES else None):
+                        take(products)
+                waiting = []
+                complete = max_pages >= MAX_PAGES
+            except QueryRefused as e:
+                problems.append(f"{e}, so its collections were read instead")
+            except StoreError as e:
+                complete, down = False, str(e)
+                problems.append(str(e))
         while waiting and not down:
             handle = waiting.pop(0)
             try:
                 page = 0
                 for page, products in client.pages(handle, max_pages):
-                    fresh = [p for p in products if p.get("id") not in seen]
-                    seen.update(p["id"] for p in fresh)
-                    emit("page", store, game, ([p["id"] for p in fresh], [x for p in fresh for x in parse(store, game, p)]))
+                    take(products)
                 if page >= min(max_pages, MAX_PAGES):                       # there may be more behind the limit
                     size = client.collection_size(handle)
                     if size is None or size > page * PAGE_SIZE:

@@ -31,7 +31,7 @@ _XML = """<?xml version="1.0" encoding="UTF-16"?>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
     <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
-    <ExecutionTimeLimit>PT6H</ExecutionTimeLimit>
+    <ExecutionTimeLimit>PT16H</ExecutionTimeLimit>
   </Settings>
   <Actions><Exec>
     <Command>{command}</Command>

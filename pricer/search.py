@@ -71,7 +71,7 @@ def _add_offers(con: sqlite3.Connection, d: dict) -> None:
                 continue                                   # sold out: not a price anyone can buy at
             # near mint first, then prices read from the store's own site over an older export, then the cheapest
             rank = (CONDITION_ORDER.index(r["condition"]) if r["condition"] in CONDITION_ORDER else len(CONDITION_ORDER),
-                    not r["site_key"].startswith("shopify:"), r["price"])
+                    not r["site_key"].startswith(("shopify:", "web:")), r["price"])
             if site in best_ask and best_ask[site] <= rank:
                 continue
             best_ask[site] = rank

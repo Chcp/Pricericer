@@ -1,6 +1,8 @@
 """Collecting store sale prices: reading products, paging, marking what has sold, and showing it in the search."""
 
 import datetime as dt
+import json
+import re
 import sqlite3
 import threading
 import urllib.error
@@ -154,6 +156,13 @@ def test_commander_deck_sets_are_not_their_main_set():
     assert ("name", "the hobbit") not in candidates("Art Series: The Hobbit")
 
 
+def test_set_names_the_catalogue_writes_differently():
+    assert ("promos-of", "ravnica allegiance promos") in candidates("Promo Pack: Ravnica Allegiance Promos")
+    assert ("name", "ravnica allegiance promos") in candidates("Promo Pack: Ravnica Allegiance Promos")
+    assert ("name", "modern masters 2015") in candidates("Modern Masters (2015 Edition)")
+    assert ("name", "magic 2010") in candidates("Magic 2010 Core Set")
+
+
 def test_a_promo_heading_needs_the_collector_number(con, scryfall_file):
     scryfall.load_cards(con, scryfall_file)
     con.execute("UPDATE card_set SET set_type = 'promo' WHERE set_code IN ('pafr', 'plci')")
@@ -203,6 +212,65 @@ def test_client_does_not_repeat_a_refusal(monkeypatch):
     with pytest.raises(StoreError, match="403"):
         c.get("/x")
     assert c.requests == 1
+
+
+def shop_api(client, products, refuse=None):
+    """Answer Client.in_stock from (id, created) pairs the way Shopify does, 250 a page and 25,000 a question."""
+    asked = []
+
+    def fetch(url, body=None):
+        q = json.loads(body)["query"]
+        asked.append(q)
+        if refuse:
+            return {"errors": [{"message": refuse}]}
+        since = re.search(r'created_at:>=\\"([^"\\]+)', q)
+        rows = [p for p in products if not since or p[1] >= since.group(1)]
+        at = int(m.group(1)) if (m := re.search(r'after:"(\d+)"', q)) else 0
+        assert at < 25_000, "Platform limit for pagination (25000 items) exceeded"
+        nodes = [{"id": f"gid://shopify/Product/{i}", "title": "Skullclamp [Darksteel]", "handle": f"p{i}", "vendor": "Magic",
+                  "productType": "MTG Single", "createdAt": day, "variants": {"nodes": [
+                      {"title": "Near Mint", "sku": "DST-140-EN-NF-1", "availableForSale": True, "price": {"amount": "5.0"}},
+                      {"title": "Lightly Played", "sku": "DST-140-EN-NF-2", "availableForSale": False, "price": {"amount": "4.0"}}]}}
+                 for i, day in rows[at:at + 250]]
+        return {"data": {"products": {"nodes": nodes, "pageInfo": {"hasNextPage": at + 250 < len(rows), "endCursor": str(at + 250)}}}}
+    client._fetch = fetch
+    return asked
+
+
+def test_a_store_with_more_than_25000_cards_in_stock_is_read_in_full():
+    c = Client(BY_ID["cardhouse"], interval=0)
+    asked = shop_api(c, [(i, f"2026-01-01T{i // 3600:02}:{i // 60 % 60:02}:{i % 60:02}Z") for i in range(30_000)])
+    ids = [p["id"] for _page, products in c.in_stock("MTG Single") for p in products]
+    assert set(ids) == set(range(30_000)) and len(ids) == 30_001   # the two questions share one product
+    assert len(asked) == 121 and 'product_type:\\"MTG Single\\"' in asked[0]
+
+
+def test_in_stock_products_are_parsed_like_the_others(con, clock):
+    def factory(store, stop=None):
+        c = Client(store, stop, interval=0)
+        shop_api(c, [(1, "2026-01-01T00:00:00Z"), (2, "2026-01-02T00:00:00Z")])
+        return c
+    (r,) = update.update_stores(con, ["cardhouse"], ["mtg"], client_factory=factory, log=lambda s: None)
+    assert r.complete and r.products == 2 and current(con) == {("1", "NM"): (5.0, None), ("2", "NM"): (5.0, None)}
+
+
+def test_a_store_that_refuses_the_question_is_read_by_collection(con, clock):
+    class Refusing(FakeShop):
+        def __init__(self, store, stop=None):
+            super().__init__(store, stop)
+            shop_api(self, [], refuse="Access denied")
+    FakeShop.shelves = {"cardhouse": {"mtg-singles": [[nm_lp(1, "5.00")]]}}
+    (r,) = update.update_stores(con, ["cardhouse"], ["mtg"], client_factory=Refusing, log=lambda s: None)
+    assert r.listings == 1 and "Access denied" in r.line()
+
+
+def test_a_long_pause_is_never_shortened(monkeypatch):
+    c = Client(BY_ID["ronin"], interval=60)
+    monkeypatch.setattr(c, "_wait", lambda s: None)
+    monkeypatch.setattr(c, "_fetch", lambda url: (_ for _ in ()).throw(urllib.error.HTTPError("u", 429, "slow", {}, None)))
+    with pytest.raises(StoreError):
+        c.get("/x")
+    assert c.interval == 60
 
 
 def test_set_collections_are_recognised():

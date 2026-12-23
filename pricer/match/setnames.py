@@ -36,6 +36,10 @@ ALIASES = {
     "masterpiece series amonkhet invocations": "mp2", "masterpiece series kaladesh inventions": "mps",
     "zendikar expeditions": "exp", "deckmasters garfield vs finkel": "dkm", "battle royale box set": "brb",
     "modern event deck": "md1", "magic modern event deck": "md1", "30th anniversary promos": "p30a",
+    "avatar eternal": "tle", "enchanting tales": "wot", "marvel universe eternal legel": "mar",
+    "duels of the planeswalkers decks": "dpa", "revised/3rd edition": "3ed", "starter commander": "scd",
+    "duskmourn": "dsk", "duskmourn commander": "dsc", "the hobbit commander": "hoc", "warhammer 40k commander": "40k",
+    "commander 2011 edition": "cmd", "commander anthology 2": "cm2",
     "commanders arsenal": "cm1", "commander anthology volume ii": "cm2",
 }
 
@@ -64,6 +68,13 @@ def candidates(name: str | None) -> list[tuple[str, str]]:
         out.append(("code", m.group(1).lower()))
     if re.fullmatch(r"[A-Z0-9]{3}", (name or "").strip()):                  # "M14"
         out.append(("code", name.strip().lower()))
+    m = re.fullmatch(r"(.+) (\d{4}) edition", n)                             # "Modern Masters (2015 Edition)"
+    if m:
+        out += [("name", f"{m.group(1)} {m.group(2)}"), ("name", m.group(1))]
+    if re.fullmatch(r"magic \d{4} core set", n):
+        out.append(("name", n[: -len(" core set")]))
+    if n.startswith("lost caverns of ixalan"):
+        out.append(("name", "the " + n))
     for prefix in ("promo pack ", "promos "):
         if n.startswith(prefix):
             out.append(("promos-of", n[len(prefix):]))
@@ -87,8 +98,10 @@ def candidates(name: str | None) -> list[tuple[str, str]]:
         out.append(("promos-of", n[: -len(" promo pack")]))
     # "March of the Machine: Multiverse Legends": the part after a colon is often the catalogue's whole name
     # (but "Commander: X", "Promo Pack: X" and "Art Series: X" are not X itself)
-    if ": " in (name or "") and not re.match(r"(?:commander|promo pack|art series|prerelease)\b", n) \
-            and not n.endswith(" commander"):
+    # unless the rest names a promo set itself: "Promo Pack: Ravnica Allegiance Promos"
+    if ": " in (name or "") and not n.endswith(" commander") and (
+            not re.match(r"(?:commander|promo pack|art series|prerelease)\b", n)
+            or n.startswith("promo pack") and n.endswith(" promos")):
         out.append(("name", norm_name(name.split(": ", 1)[1])))
         out.append(("name", norm_name(name.rsplit(": ", 1)[1])))
     return [c for i, c in enumerate(out) if c not in out[:i]]
