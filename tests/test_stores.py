@@ -254,7 +254,7 @@ def test_a_store_with_more_than_25000_cards_in_stock_is_read_in_full():
     asked = shop_api(c, [(i, f"2026-01-01T{i // 3600:02}:{i // 60 % 60:02}:{i % 60:02}Z") for i in range(30_000)])
     ids = [p["id"] for _page, products in c.in_stock("MTG Single") for p in products]
     assert set(ids) == set(range(30_000)) and len(ids) == 30_001   # the two questions share one product
-    assert len(asked) == 121 and 'product_type:\\"MTG Single\\"' in asked[0]
+    assert len(asked) == 121 and "country:AU" in asked[0] and 'product_type:\\"MTG Single\\"' in asked[0]
 
 
 def test_in_stock_products_are_parsed_like_the_others(con, clock):

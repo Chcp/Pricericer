@@ -108,7 +108,7 @@ def test_magiccards_table():
     assert t.more and not slow._table(page()).more
     a, b = (slow._mca_card(MCA, "681", r, foil) for r, foil in zip(t.rows, (False, True)))
     assert (a.raw_title, a.raw_variant, a.raw_finish, a.raw_set) == (
-        "Barkchannel Pathway // Tidechannel Pathway", "Borderless Foil", "foil", "Kaldheim")
+        "Barkchannel Pathway // Tidechannel Pathway", "Borderless", "foil", "Kaldheim")
     assert (a.site_key, a.url) == ("web:681|40445", "https://magiccards.com.au/content/buy/c40445")
     assert (b.raw_finish, b.prices[0].price, b.prices[0].condition, b.prices[0].qty) == ("foil", 1011.99, "LP", 2)
 

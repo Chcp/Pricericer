@@ -29,7 +29,8 @@ MAX_RETRY_AFTER = 180
 MAX_INTERVAL = 8.0         # a store that says "too many requests" is asked half as often each time, down to this
 MAX_STORE_SECONDS = 1800   # one slow store must not hold up the others' prices
 API = "/api/2026-10/graphql.json"   # an expired version is answered by the oldest one still served
-QUERY = """{products(first:%d,sortKey:ID,query:%s%s){pageInfo{hasNextPage endCursor}
+# Without the country a store may answer for its default market, where some cards in stock here count as unavailable.
+QUERY = """query @inContext(country:AU){products(first:%d,sortKey:ID,query:%s%s){pageInfo{hasNextPage endCursor}
 nodes{id title handle vendor productType createdAt variants(first:30){nodes{title sku availableForSale price{amount}}}}}}"""
 USER_AGENT = "Pricer (personal card price tool)"
 

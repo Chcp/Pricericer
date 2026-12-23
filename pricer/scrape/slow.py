@@ -176,9 +176,9 @@ def _mca_card(store: SlowStore, set_id: str, row: dict, foil: bool) -> RawListin
         return None
     title, variant = row["title-1"], []
     while m := re.match(r"\(([^()]*)\)\s*(.+)$", title):         # "(Borderless Foil) Amonkhet Raceway"
-        variant.append(m.group(1).strip())
+        variant.append(re.sub(r"\s*\bfoil\b(?!\s*etched)", "", m.group(1), flags=re.I).strip())   # the finish says it
         title = m.group(2)
-    words = " ".join(variant).lower()
+    words = row["title-1"][: len(row["title-1"]) - len(title)].lower()
     finish = "etched" if "etched" in words else "foil" if foil or re.search(r"\bfoil\b", words) else "nonfoil"
     own = row.get("id") or row.get("href") or norm_name(row["title-1"])
     return RawListing(
