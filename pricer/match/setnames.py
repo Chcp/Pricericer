@@ -50,7 +50,9 @@ PROMO_BUCKETS = {
 
 
 def candidates(name: str | None) -> list[tuple[str, str]]:
-    """[('name', catalogue name) | ('code', set code) | ('promos-of', set name)], best first, after the exact name."""
+    """Readings of a store's set name, best first, after the exact name.
+
+    ('name', catalogue name), ('code', set code), ('promos-of', set name) or ('commander-of', set name)."""
     n = norm_name(name)
     if not n:
         return []
@@ -74,6 +76,9 @@ def candidates(name: str | None) -> list[tuple[str, str]]:
             out += [c for c in candidates(rest) if c not in out]
     if n.startswith("commander "):
         out.append(("name", n[len("commander "):] + " commander"))
+        out.append(("commander-of", n[len("commander "):]))             # "New Capenna Commander" belongs to its set
+    elif n.endswith(" commander"):
+        out.append(("commander-of", n[: -len(" commander")]))
     if n.endswith(" special guests"):
         out.append(("code", "spg"))
     if n.endswith(" eternal legal"):
@@ -81,7 +86,9 @@ def candidates(name: str | None) -> list[tuple[str, str]]:
     if n.endswith(" promo pack"):
         out.append(("promos-of", n[: -len(" promo pack")]))
     # "March of the Machine: Multiverse Legends": the part after a colon is often the catalogue's whole name
-    if ": " in (name or ""):
+    # (but "Commander: X", "Promo Pack: X" and "Art Series: X" are not X itself)
+    if ": " in (name or "") and not re.match(r"(?:commander|promo pack|art series|prerelease)\b", n) \
+            and not n.endswith(" commander"):
         out.append(("name", norm_name(name.split(": ", 1)[1])))
         out.append(("name", norm_name(name.rsplit(": ", 1)[1])))
     return [c for i, c in enumerate(out) if c not in out[:i]]

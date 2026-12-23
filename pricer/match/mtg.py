@@ -15,7 +15,7 @@ from pricer.match.scoring import choose
 from pricer.match.setnames import PROMO_BUCKETS, candidates
 from pricer.match.variants import (
     FOIL_TAGS, FRAME_TAGS, WEAK_TAGS, clean_title, normalize_collector_number, parse_variant_text,
-    split_name_and_paren,
+    split_name_and_paren, strip_trailing_variant_words,
 )
 from pricer.util import norm_name
 
@@ -55,6 +55,9 @@ class MtgMatcher:
                 found = list(self.cat.sets_by_name.get(value, []))
             if kind == "promos-of":
                 found = ["p" + s for s in found if "p" + s in self.cat.sets]
+            elif kind == "commander-of":
+                found = [c for s in found for c in self.cat.children.get(s, [])
+                         if self.cat.sets[c]["set_type"] == "commander"]
             if found:
                 return found
         return []
@@ -133,6 +136,12 @@ class MtgMatcher:
             names += [norm_name(right), norm_name(left)]
             unknown = [*unknown, left]
         cands, used_sets = self._by_name(sets, names)
+        if not cands:                    # "Aven Courier Extended Art": the variant is written into the name
+            short, words = strip_trailing_variant_words(name)
+            if words:
+                cands, used_sets = self._by_name(sets, [norm_name(short)])
+                if cands:
+                    tags |= words
         if not cands:                    # the store's code and set name can disagree: SPE beside "Marvel Universe"
             by_name = [s for s in self._sets_by_store_name(raw_set) if s not in sets]
             cands, used_sets = self._by_name(by_name, names)

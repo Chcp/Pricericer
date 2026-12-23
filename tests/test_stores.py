@@ -106,6 +106,19 @@ def test_prerelease_and_promo_pack_copies_share_a_number(con, scryfall_file):
     assert number("Promo Pack: Adventures in the Forgotten Realms") == ("matched", "4p")
 
 
+def test_variant_words_inside_the_name_and_a_plain_foil_label(con, scryfall_file):
+    scryfall.load_cards(con, scryfall_file)
+    m = MtgMatcher(Catalogue(con, "mtg"))
+
+    def number(*a):
+        r = m.match(*a)
+        row = con.execute("SELECT collector_number FROM printing WHERE printing_id = ?", (r.printing_id,)).fetchone()
+        return r.status, row and row[0]
+    assert number("Stensia Uprising Extended Art", "VOW", None, "nonfoil", None, "350") == ("matched", "350")
+    assert number("Stensia Uprising Extended Art", "VOW", None, "nonfoil") == ("matched", "350")
+    assert number("Stensia Uprising", "VOW", None, "foil", "Foil") == ("matched", "180")
+
+
 def test_conditions_share_a_listing_and_keep_the_cheapest():
     p = mtg(variants=[("Near Mint", "5.00", "DST-140-EN-NF-1"), ("Near Mint", "4.50", "DST-140-EN-NF-1"),
                       ("Lightly Played", "4.00", "DST-140-EN-NF-2"), ("Near Mint Foil", "50.00", "DST-140-EN-FO-1")])
@@ -133,6 +146,12 @@ def test_condition(text, code):
 ])
 def test_store_set_names(store_name, expected):
     assert expected in candidates(store_name)
+
+
+def test_commander_deck_sets_are_not_their_main_set():
+    got = candidates("Commander: Streets of New Capenna")
+    assert ("commander-of", "streets of new capenna") in got and ("name", "streets of new capenna") not in got
+    assert ("name", "the hobbit") not in candidates("Art Series: The Hobbit")
 
 
 def test_a_promo_heading_needs_the_collector_number(con, scryfall_file):
