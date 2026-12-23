@@ -33,6 +33,7 @@ class RawListing:
     raw_rarity: str | None = None
     site_product_id: str | None = None
     url: str | None = None
+    multiverse_id: str | None = None
     raw: dict = field(default_factory=dict)
     prices: list[Price] = field(default_factory=list)
 
@@ -41,6 +42,51 @@ def read_csv(path: str | Path) -> list[dict]:
     # utf-8-sig copes with the BOM Excel and Google Sheets add on Windows
     with open(path, encoding="utf-8-sig", newline="") as fh:
         return list(csv.DictReader(fh))
+
+
+def export_parts(path: str | Path) -> list[Path]:
+    """The file plus any later parts beside it: x.csv -> x.csv, x_part2.csv, x_part3.csv ..."""
+    path = Path(path)
+    parts = []
+    for f in path.parent.glob(f"{path.stem}_part*{path.suffix}"):
+        n = f.stem[len(path.stem) + len("_part"):]
+        if n.isdigit():
+            parts.append((int(n), f))
+    return [path, *(f for _, f in sorted(parts))]
+
+
+def read_export(path: str | Path) -> list[dict]:
+    """Rows of an export and its parts. A row repeated from an earlier part is dropped."""
+    rows, earlier = [], set()
+    for f in export_parts(path):
+        part = read_csv(f)
+        rows += [r for r in part if _row_id(r) not in earlier]
+        earlier.update(map(_row_id, part))
+    return rows
+
+
+def _row_id(r: dict) -> tuple:
+    return tuple(str(v) for v in r.values())
+
+
+def column(rows: list[dict], names: tuple[str, ...], what: str) -> str | None:
+    """The first of names the export has. Raises rather than importing blanks if it has none."""
+    if not rows:
+        return None
+    found = next((n for n in names if n in rows[0]), None)
+    if not found:
+        raise ValueError(f"no {what} column: expected one of {', '.join(names)}; the file has {', '.join(rows[0])}")
+    return found
+
+
+MULTIVERSE_COLUMNS = ("Multiverse ID", "Multiverse Id", "MultiverseID", "multiverse_id", "multiverseid")
+
+
+def multiverse_id(row: dict) -> str | None:
+    """The store's Multiverse ID, if its export has one."""
+    v = next((row[c] for c in MULTIVERSE_COLUMNS if row.get(c)), None)
+    digits = str(v).strip() if v else ""
+    return digits if digits.isdigit() and digits != "0" else None
 
 
 def unique_keys(keys: list[str]) -> list[str]:
@@ -79,18 +125,19 @@ class ImportWriter:
             con.execute(
                 """UPDATE listing SET raw_title = ?, raw_set = ?, raw_set_code = ?, raw_variant = ?,
                      raw_collector_number = ?, raw_finish = ?, raw_rarity = ?, site_product_id = ?, url = ?,
-                     raw_json = ?, last_seen = ? WHERE listing_id = ?""",
+                     raw_json = ?, raw_multiverse_id = ?, last_seen = ? WHERE listing_id = ?""",
                 (item.raw_title, item.raw_set, item.raw_set_code, item.raw_variant, item.raw_collector_number,
-                 item.raw_finish, item.raw_rarity, item.site_product_id, item.url, raw_json, self.ts, listing_id),
+                 item.raw_finish, item.raw_rarity, item.site_product_id, item.url, raw_json, item.multiverse_id,
+                 self.ts, listing_id),
             )
         else:
             listing_id = con.execute(
                 """INSERT INTO listing (site_id, game, site_key, site_product_id, url, raw_title, raw_set,
                      raw_set_code, raw_variant, raw_collector_number, raw_finish, raw_rarity, raw_json,
-                     first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                     raw_multiverse_id, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (self.site_id, self.game, item.site_key, item.site_product_id, item.url, item.raw_title,
                  item.raw_set, item.raw_set_code, item.raw_variant, item.raw_collector_number, item.raw_finish,
-                 item.raw_rarity, raw_json, self.ts, self.ts),
+                 item.raw_rarity, raw_json, item.multiverse_id, self.ts, self.ts),
             ).lastrowid
         changed = new = False
         for p in item.prices:

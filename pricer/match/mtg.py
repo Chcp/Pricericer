@@ -1,6 +1,6 @@
 """Match MTG site listings to Scryfall printings.
 
-Ladder (strongest first): set + collector number, set + flavour name, set + name + variant tags,
+Ladder (strongest first): Multiverse ID, set + collector number, set + flavour name, set + name + variant tags,
 fuzzy name within the set. Anything below 0.8 confidence goes to the review queue.
 """
 
@@ -58,7 +58,8 @@ class MtgMatcher:
 
     # ---- main entry -----------------------------------------------------
     def match(self, raw_title: str, raw_set_code: str | None, raw_set: str | None, raw_finish: str | None,
-              raw_variant: str | None = None, raw_collector_number: str | None = None) -> MatchResult:
+              raw_variant: str | None = None, raw_collector_number: str | None = None,
+              raw_multiverse_id: str | None = None) -> MatchResult:
         title, title_tags = clean_title(raw_title, raw_set_code)
         name, paren = split_name_and_paren(title)
         pv = parse_variant_text(paren)
@@ -83,6 +84,17 @@ class MtgMatcher:
         if "etched" in tags:
             finish = "etched"
             tags.discard("etched")
+
+        # 0. Multiverse ID: Wizards' own id for the printing, so it outranks set, number and name. A different card
+        #    name means the store's id is wrong, which is for a person to settle.
+        hit = self.cat.by_multiverse.get((raw_multiverse_id or "").strip())
+        if hit:
+            names = [norm_name(name), norm_name(raw_title)]
+            if any(_name_agrees(names, title, p) for p in hit):
+                return self._finish(hit, finish, "multiverse_id", 0.99, tags, number_used=True, flavor=True,
+                                    prefer_number=number)
+            return self._finish(hit, finish, "multiverse_id", 0.75, tags, number_used=True, flavor=True,
+                                reason=f"Multiverse ID {raw_multiverse_id} is {hit[0].name}")
 
         sets = self.resolve_sets(raw_set_code, raw_set)
         if not sets:

@@ -42,9 +42,13 @@ def cmd_catalogue(args) -> int:
 
 def cmd_import(args) -> int:
     from pricer.importers import get_importer
+    from pricer.importers.common import export_parts
 
     con = _con(args)
     r = get_importer(args.source).run(con, args.file)
+    if args.source != "goodgames-fab":
+        for part in export_parts(args.file)[1:]:
+            print(f"  includes {part.name}")
     print(f"Imported {r['rows_seen']:,} rows from {args.file}: {r['rows_new']:,} new, "
           f"{r['rows_changed']:,} changed, {r['rows_unchanged']:,} unchanged (run {r['run_id']})")
     return 0
@@ -135,7 +139,7 @@ def cmd_phase1(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="pricer", description=__doc__)
-    p.add_argument("--db", help="database file (default: %%LOCALAPPDATA%%\\Pricer\\pricer.db or $PRICER_HOME)")
+    p.add_argument("--db", help="database file (default: data\\pricer.db in the app folder, or $PRICER_HOME)")
     sub = p.add_subparsers(dest="command", required=True)
 
     sub.add_parser("init", help="create the database").set_defaults(func=cmd_init)

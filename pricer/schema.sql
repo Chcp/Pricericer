@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS printing (
     tcgplayer_id     TEXT,
     tcgplayer_etched_id TEXT,
     cardmarket_id    TEXT,
-    image_url        TEXT
+    image_url        TEXT,
+    multiverse_ids   TEXT                        -- mtg: Wizards' Gatherer ids, space separated (one per face); NULL if none
 );
 CREATE INDEX IF NOT EXISTS printing_set_name   ON printing (game, set_code, name_norm);
 CREATE INDEX IF NOT EXISTS printing_set_front  ON printing (game, set_code, front_norm);
@@ -90,6 +91,7 @@ CREATE TABLE IF NOT EXISTS listing (
     raw_json             TEXT,
     first_seen           TEXT NOT NULL,
     last_seen            TEXT NOT NULL,
+    raw_multiverse_id    TEXT,             -- if the site gives one: checked before any other measure
     UNIQUE (site_id, game, site_key)
 );
 
@@ -98,7 +100,7 @@ CREATE TABLE IF NOT EXISTS listing_match (
     listing_id  INTEGER PRIMARY KEY REFERENCES listing (listing_id),
     sku_id      TEXT REFERENCES sku (sku_id),
     status      TEXT NOT NULL,      -- matched | review | unmatched
-    method      TEXT,               -- site_id | set+number | set+flavor_name | set+name+variant | set+name | fuzzy | manual
+    method      TEXT,               -- multiverse_id | set+number | set+flavor_name | set+name+variant | set+name | fuzzy | manual
     confidence  REAL NOT NULL DEFAULT 0,
     reason      TEXT,
     candidates  INTEGER,

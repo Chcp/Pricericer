@@ -13,6 +13,7 @@ PANEL = "#10151C"     # panels, table body
 PANEL_2 = "#151B24"   # alternate rows, inputs
 RAISED = "#1B2330"    # headings, buttons
 LINE = "#232D3B"      # hairlines and borders
+GRIP = "#3A475B"      # heading dividers: the edges to drag when resizing a column
 TEXT = "#D8DEE9"
 MUTED = "#7A8699"
 DIM = "#4C5668"
@@ -124,8 +125,8 @@ def apply(root: tk.Tk) -> dict[str, tkfont.Font]:
     s.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT, rowheight=ROW_HEIGHT,
                 bordercolor=LINE, lightcolor=PANEL, darkcolor=PANEL, font=f["mono"])
     s.map("Treeview", background=[("selected", ACCENT_DIM)], foreground=[("selected", ACCENT)])
-    s.configure("Treeview.Heading", background=RAISED, foreground=MUTED, font=f["small"], relief="flat",
-                bordercolor=LINE, lightcolor=RAISED, darkcolor=RAISED, padding=(8, 7))
+    s.configure("Treeview.Heading", background=RAISED, foreground=MUTED, font=f["small"], relief="raised",
+                borderwidth=1, bordercolor=GRIP, lightcolor=RAISED, darkcolor=RAISED, padding=(8, 7))
     s.map("Treeview.Heading", background=[("active", "#233042")], foreground=[("active", ACCENT)])
 
     s.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=PANEL, bordercolor=PANEL,

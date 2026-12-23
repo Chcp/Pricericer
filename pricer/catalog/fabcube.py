@@ -65,7 +65,7 @@ def load(con: sqlite3.Connection, cards_path: Path, sets_path: Path) -> dict:
                 pid, "fab", p.get("set_id"), p.get("id"), name, norm_name(name), norm_name(name), None, "en",
                 RARITY.get(p.get("rarity"), p.get("rarity")), None,
                 " ".join(sorted(printing_tags(p))), finish, EDITION.get(p.get("edition"), p.get("edition")), pitch,
-                card.get("unique_id"), p.get("tcgplayer_product_id"), None, None, p.get("image_url"),
+                card.get("unique_id"), p.get("tcgplayer_product_id"), None, None, p.get("image_url"), None,
             ))
             skus.append((pid, pid, "fab", finish))
     con.executemany(UPSERT_PRINTING, rows)

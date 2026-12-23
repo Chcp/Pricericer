@@ -161,22 +161,24 @@ def card_row(card: dict) -> tuple:
         str(card["tcgplayer_etched_id"]) if card.get("tcgplayer_etched_id") else None,
         str(card["cardmarket_id"]) if card.get("cardmarket_id") else None,
         image,
+        " ".join(str(i) for i in card.get("multiverse_ids") or []) or None,
     )
 
 
 PRINTING_COLS = (
     "printing_id, game, set_code, collector_number, name, name_norm, front_norm, flavor_name, lang, rarity, "
     "released_at, variant_tags, finishes, edition, pitch, oracle_id, tcgplayer_id, tcgplayer_etched_id, "
-    "cardmarket_id, image_url"
+    "cardmarket_id, image_url, multiverse_ids"
 )
-UPSERT_PRINTING = f"""INSERT INTO printing ({PRINTING_COLS}) VALUES ({', '.join('?' * 20)})
+UPSERT_PRINTING = f"""INSERT INTO printing ({PRINTING_COLS}) VALUES ({', '.join('?' * 21)})
     ON CONFLICT(printing_id) DO UPDATE SET set_code = excluded.set_code, collector_number = excluded.collector_number,
       name = excluded.name, name_norm = excluded.name_norm, front_norm = excluded.front_norm,
       flavor_name = excluded.flavor_name, lang = excluded.lang, rarity = excluded.rarity,
       released_at = excluded.released_at, variant_tags = excluded.variant_tags, finishes = excluded.finishes,
       edition = excluded.edition, pitch = excluded.pitch, oracle_id = excluded.oracle_id,
       tcgplayer_id = excluded.tcgplayer_id, tcgplayer_etched_id = excluded.tcgplayer_etched_id,
-      cardmarket_id = excluded.cardmarket_id, image_url = excluded.image_url"""
+      cardmarket_id = excluded.cardmarket_id, image_url = excluded.image_url,
+      multiverse_ids = excluded.multiverse_ids"""
 
 
 def load_cards(con: sqlite3.Connection, cards_path: Path, sets_path: Path | None = None) -> dict:

@@ -69,16 +69,64 @@ def parse_int(value) -> int | None:
     return int(s)
 
 
-def data_dir() -> Path:
-    """Where the database and downloaded catalogues live. Override with PRICER_HOME."""
-    env = os.environ.get("PRICER_HOME")
-    if env:
-        p = Path(env)
-    elif sys.platform == "win32":
-        p = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Pricer"
+def documents_dir() -> Path:
+    """The user's real Documents folder (follows OneDrive / redirected Documents on Windows)."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class GUID(ctypes.Structure):
+                _fields_ = [("d1", wintypes.DWORD), ("d2", wintypes.WORD), ("d3", wintypes.WORD),
+                            ("d4", ctypes.c_ubyte * 8)]
+
+            # FOLDERID_Documents {FDD39AD0-238F-46AF-ADB4-6C85480369C7}
+            fid = GUID(0xFDD39AD0, 0x238F, 0x46AF, (ctypes.c_ubyte * 8)(0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7))
+            out = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(fid), 0, None, ctypes.byref(out)) == 0:
+                path = out.value
+                ctypes.windll.ole32.CoTaskMemFree(out)
+                if path:
+                    return Path(path)
+        except Exception:
+            pass
+    return Path.home() / "Documents"
+
+
+def app_dir() -> Path:
+    """The app's own folder: inputs/, reports/ and data/ (the live database) all sit here.
+
+    From source, or the packaged exe in the repository's dist folder: the repository folder, so Pricer.bat, the
+    command line and the app share everything. A packaged exe anywhere else: Documents\\Pricer.
+    """
+    if getattr(sys, "frozen", False):
+        repo = Path(sys.executable).resolve().parent.parent  # dist\\Pricer.exe inside the repository
     else:
-        p = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "pricer"
-    p.mkdir(parents=True, exist_ok=True)
+        repo = Path(__file__).resolve().parents[1]
+    if (repo / "pyproject.toml").is_file() and (repo / "inputs").is_dir():
+        return repo
+    return documents_dir() / "Pricer"
+
+
+def legacy_data_dir() -> Path:
+    """Where versions before 0.2 kept the database. Only read, to copy it into the app folder once."""
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Pricer"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "pricer"
+
+
+def data_dir() -> Path:
+    """Where the database, settings and downloaded catalogues live: data/ in the app folder.
+    Override with PRICER_HOME. Falls back to the old app-data folder if the app folder is not writable."""
+    env = os.environ.get("PRICER_HOME")
+    p = Path(env) if env else app_dir() / "data"
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        if env:
+            raise
+        p = legacy_data_dir()
+        p.mkdir(parents=True, exist_ok=True)
     return p
 
 
