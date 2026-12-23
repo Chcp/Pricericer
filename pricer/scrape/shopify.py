@@ -23,11 +23,17 @@ MAX_PAGES = 100            # the shop system refuses page 101
 MIN_INTERVAL = 1.0         # seconds between two requests to one store
 RETRY_WAITS = (5, 20, 60)  # seconds; a longer Retry-After from the store wins
 MAX_RETRY_AFTER = 180
+MAX_INTERVAL = 8.0         # a store that says "too many requests" is asked half as often each time, down to this
+MAX_STORE_SECONDS = 1800   # one slow store must not hold up the others' prices
 USER_AGENT = "Pricer (personal card price tool)"
 
 
 class StoreError(Exception):
     """The store could not be read. The message is meant for the person."""
+
+
+class CollectionGone(StoreError):
+    """This one collection does not exist; the store itself answers."""
 
 
 class Stopped(Exception):
@@ -40,6 +46,7 @@ class Client:
         self.stop = stop or threading.Event()
         self.interval = interval
         self._last = 0.0
+        self._started = time.monotonic()
         self.requests = 0
 
     def _wait(self, seconds: float) -> None:
@@ -49,6 +56,8 @@ class Client:
     def get(self, path: str) -> dict:
         url = f"{self.store.url}{path}"
         for attempt in range(len(RETRY_WAITS) + 1):
+            if time.monotonic() - self._started > MAX_STORE_SECONDS:
+                raise StoreError(f"stopped after {MAX_STORE_SECONDS // 60} minutes")
             self._wait(self.interval - (time.monotonic() - self._last))
             self._last = time.monotonic()
             self.requests += 1
@@ -56,9 +65,11 @@ class Client:
                 return self._fetch(url)
             except urllib.error.HTTPError as e:
                 if e.code == 404:
-                    raise StoreError(f"{path.split('?')[0]} is no longer there") from e
+                    raise CollectionGone(f"{path.split('?')[0]} is no longer there") from e
                 if e.code not in (408, 425, 429, 430, 500, 502, 503, 504, 520, 522, 524):
                     raise StoreError(f"the store refused the request (HTTP {e.code})") from e
+                if e.code in (429, 430):
+                    self.interval = min(self.interval * 2, MAX_INTERVAL)
                 problem, after = f"HTTP {e.code}", _retry_after(e.headers.get("Retry-After"))
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError) as e:
                 problem, after = str(getattr(e, "reason", e)) or type(e).__name__, 0
@@ -90,7 +101,7 @@ class Client:
     def collection_size(self, handle: str) -> int | None:
         try:
             n = (self.get(f"/collections/{handle}.json").get("collection") or {}).get("products_count")
-        except StoreError:             # the built-in "all" collection has no page of its own
+        except CollectionGone:         # the built-in "all" collection has no page of its own
             return None
         return n if isinstance(n, int) else None
 

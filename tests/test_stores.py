@@ -17,7 +17,7 @@ from pricer.match.setnames import candidates
 from pricer.match.variants import normalize_collector_number
 from pricer.scrape import shopify, update
 from pricer.scrape.parse import condition, parse
-from pricer.scrape.shopify import Client, StoreError
+from pricer.scrape.shopify import Client, CollectionGone, StoreError
 from pricer.search import condition_label, format_results, lowest_ask_sites, ordered_sites, search
 from pricer.stores import BY_ID, STORES
 from tests.store_samples import FAB, MTG, product
@@ -164,6 +164,20 @@ def test_client_retries_and_waits_as_told(monkeypatch):
     assert 7 in waits
 
 
+def test_client_slows_down_and_gives_up(monkeypatch):
+    c = Client(BY_ID["ronin"], interval=1)
+    monkeypatch.setattr(c, "_wait", lambda s: None)
+    monkeypatch.setattr(c, "_fetch", lambda url: (_ for _ in ()).throw(urllib.error.HTTPError("u", 429, "slow", {}, None)))
+    with pytest.raises(StoreError, match="429"):
+        c.get("/x")
+    assert c.interval == shopify.MAX_INTERVAL
+    c._started -= shopify.MAX_STORE_SECONDS + 1
+    before = c.requests
+    with pytest.raises(StoreError, match="30 minutes"):
+        c.get("/x")
+    assert c.requests == before
+
+
 def test_client_does_not_repeat_a_refusal(monkeypatch):
     c = Client(BY_ID["ronin"], interval=0)
     monkeypatch.setattr(c, "_fetch", lambda url: (_ for _ in ()).throw(urllib.error.HTTPError("u", 403, "no", {}, None)))
@@ -254,6 +268,25 @@ def test_an_unreadable_store_keeps_its_prices(con, clock):
     FakeShop.shelves = {"ronin": {"mtg-singles-instock": StoreError("HTTP 503")}}
     (r,) = update.update_stores(con, ["ronin"], ["mtg"], client_factory=FakeShop, log=lambda s: None)
     assert "NOT READ" in r.line() and current(con) == {("1", "NM"): (5.0, None)}
+
+
+def test_a_store_that_stops_answering_is_left_alone(con, clock):
+    """On 23 Dec one store refused hundreds of collections in turn, each retried for minutes, and held up all the rest."""
+    asked = []
+
+    class Down(FakeShop):
+        def pages(self, handle, max_pages=100):
+            asked.append(handle)
+            return super().pages(handle, max_pages)
+    first, second, *_ = BY_ID["luna"].mtg
+    FakeShop.shelves = {"luna": {first: [[nm_lp(1, "5.00")]], second: StoreError("no usable answer (HTTP 429)")}}
+    res = update.update_stores(con, ["luna"], client_factory=Down, log=lambda s: None)
+    assert asked == [first, second]                                # nor the other nine, nor Flesh and Blood
+    assert [(r.game, r.listings, r.complete) for r in res] == [("mtg", 1, False), ("fab", 0, False)]
+    asked.clear()
+    FakeShop.shelves = {"luna": {first: CollectionGone("gone")}}
+    update.update_stores(con, ["luna"], ["mtg"], client_factory=Down, log=lambda s: None)
+    assert len(asked) == len(BY_ID["luna"].mtg)                    # one missing collection is no reason to stop
 
 
 def test_an_emptied_shop_is_not_believed(con, clock):

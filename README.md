@@ -65,7 +65,8 @@ In the search, stores are listed cheapest first. Prices are near mint unless mar
 stores have one. Only English copies in stock count: when a card sells, its price leaves the search at the next update.
 
 How it reads: these stores run on Shopify, which publishes each collection as JSON. Pricer asks one store for about one
-page a second and backs off when told to. Shopify shows at most 25,000 products of a collection, so the biggest stores are
+page a second, slows down when told to, and leaves a store that stops answering (or takes over 30 minutes) for the next
+update, keeping the prices it has. Shopify shows at most 25,000 products of a collection, so the biggest stores are
 read in part; the log says `PARTIAL` with the numbers, and a card that was not read is kept for three weeks before it
 counts as sold. Stock counts are not published, only whether a card is in stock.
 

@@ -14,7 +14,7 @@ from typing import Callable, Iterable
 
 from pricer.importers.common import ImportWriter
 from pricer.scrape.parse import parse
-from pricer.scrape.shopify import MAX_PAGES, PAGE_SIZE, Client, Stopped, StoreError
+from pricer.scrape.shopify import MAX_PAGES, PAGE_SIZE, Client, CollectionGone, Stopped, StoreError
 from pricer.stores import STORES, Store
 
 WORKERS = 6
@@ -50,6 +50,7 @@ class Result:
 
 def _read_store(client: Client, games: Iterable[str], max_pages: int, set_names: set[str], emit: Callable) -> None:
     store = client.store
+    down = ""                      # once the store stops answering, nothing more is asked of it in this run
     for game in games:
         handles = list(store.mtg if game == "mtg" else store.fab)
         if not handles:
@@ -58,7 +59,10 @@ def _read_store(client: Client, games: Iterable[str], max_pages: int, set_names:
         complete, problems, listed = True, [], None
         waiting = list(handles)
         expanded = False
-        while waiting:
+        if down:
+            complete = False
+            problems.append(down)
+        while waiting and not down:
             handle = waiting.pop(0)
             try:
                 page = 0
@@ -74,12 +78,14 @@ def _read_store(client: Client, games: Iterable[str], max_pages: int, set_names:
                         if store.by_set and game == "mtg" and not expanded and max_pages >= MAX_PAGES:
                             expanded = True
                             waiting += [h for h in client.set_collections(set_names) if h not in handles]
-            except StoreError as e:
+            except CollectionGone as e:
                 complete = False
                 problems.append(f"{handle}: {e}")
-                if not seen:
-                    break
-        if listed and len(seen) >= listed:
+            except StoreError as e:
+                complete = False
+                down = str(e)
+                problems.append(f"{handle}: {e}")
+        if listed and len(seen) >= listed and not problems:
             complete = True                                                  # the other collections filled the gap
         emit("end", store, game, (len(seen), listed, complete, problems))
 
