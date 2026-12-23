@@ -107,7 +107,10 @@ def _drag(app, tree, col, dx):
     """Drag a column's right-hand edge with real mouse events."""
     app.update()
     cols = tree["columns"]
-    x = sum(tree.column(c, "width") for c in cols[:cols.index(col) + 1]) - 1
+    total = sum(tree.column(c, "width") for c in cols)
+    tree.xview_moveto(1 if col == cols[-1] else 0)  # on a small screen the last column needs scrolling to
+    app.update()
+    x = sum(tree.column(c, "width") for c in cols[:cols.index(col) + 1]) - round(tree.xview()[0] * total) - 1
     assert tree.identify_region(x, 12) == "separator"
     tree.event_generate("<Motion>", x=x, y=12)
     tree.event_generate("<ButtonPress-1>", x=x, y=12)
