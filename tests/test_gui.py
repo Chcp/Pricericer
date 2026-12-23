@@ -1,5 +1,6 @@
 """Tests for the desktop app (pricer.gui). Skipped where Tk cannot open a window (e.g. headless Linux CI)."""
 
+import gc
 import queue
 
 import pytest
@@ -26,6 +27,8 @@ def app(tmp_path_factory):
         pytest.skip(f"no display for Tk: {e}")
     yield a
     a.destroy()
+    del a
+    gc.collect()  # drop Tk variables here: collected on a later test's worker thread they block it for seconds
     mp.undo()
 
 
@@ -164,3 +167,28 @@ def test_bad_saved_widths_are_ignored(app):
     for bad in ([], {"search": 3}, {"search": {"gone": 90, "set": "wide"}}):
         assert gui.ColumnSizer(t, "search", {"columns": bad}, app.f).custom is False
     t.destroy()
+
+
+def test_store_prices_reach_the_price_board(app, monkeypatch):
+    """The board shows the store's name, its price, and which one is lowest; the feed tab has the store update."""
+    offers = {"ronin": {"sell": (8.0, None, "AUD")}, "area52": {"sell": (6.0, None, "AUD")}, "guf": {"sell": (5.0, None, "AUD")}}
+    row = {"sku_id": "x", "game": "mtg", "name": "Skullclamp", "set": "DST", "number": "140", "tags": "", "finish": "nonfoil",
+           "multiverse": "", "sites": offers, "conditions": {"ronin": "NM", "area52": "NM", "guf": "ANY"},
+           "site_names": {"ronin": "Ronin Games", "area52": "Area 52", "guf": "Guf"}}
+    monkeypatch.setattr("pricer.search.search", lambda *a, **k: [row])
+    app.search_var.set("skullclamp")
+    app.do_search()
+    t = app.search_tree
+    assert [(t.set(i, "site"), t.set(i, "sell")) for i in t.get_children()] == \
+        [("GUF", "5.00  ungraded"), ("AREA 52", "6.00  LOWEST"), ("RONIN GAMES", "8.00")]
+    assert "low" in t.item(t.get_children()[1], "tags")
+    assert app.stores_info.get() == "Not collected yet"
+
+
+def test_unattended_update_writes_a_log(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRICER_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PRICER_WORKSPACE", str(tmp_path / "ws"))
+    monkeypatch.setattr("pricer.cli.cmd_update_stores", lambda args: print("read 36 stores") or 0)
+    monkeypatch.setattr("sys.argv", ["Pricer.exe", "--update-stores"])
+    assert gui.main() == 0
+    assert "read 36 stores" in (tmp_path / "ws" / "reports" / "store_update.log").read_text(encoding="utf-8")

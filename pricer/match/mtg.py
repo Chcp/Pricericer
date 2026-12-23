@@ -12,6 +12,7 @@ import re
 from pricer.match.catalogue import Catalogue
 from pricer.match.result import MatchResult, unmatched
 from pricer.match.scoring import choose
+from pricer.match.setnames import PROMO_BUCKETS, candidates
 from pricer.match.variants import (
     FOIL_TAGS, FRAME_TAGS, WEAK_TAGS, clean_title, normalize_collector_number, parse_variant_text,
     split_name_and_paren,
@@ -43,7 +44,20 @@ class MtgMatcher:
         for s in self.cat.sets_by_name.get(norm_name(set_name), []):
             if s not in out:
                 out.append(s)
-        return out
+        return out or self._sets_by_store_name(set_name)
+
+    def _sets_by_store_name(self, set_name: str | None) -> list[str]:
+        """The first reading of a store's own set name that is a catalogue set."""
+        for kind, value in candidates(set_name):
+            if kind == "code":
+                found = [value] if value in self.cat.sets else []
+            else:
+                found = list(self.cat.sets_by_name.get(value, []))
+            if kind == "promos-of":
+                found = ["p" + s for s in found if "p" + s in self.cat.sets]
+            if found:
+                return found
+        return []
 
     def related_sets(self, sets: list[str]) -> list[str]:
         """Child and sibling sets (tokens, promos, commander decks) to try when the name is missing."""
@@ -97,6 +111,8 @@ class MtgMatcher:
                                 reason=f"Multiverse ID {raw_multiverse_id} is {hit[0].name}")
 
         sets = self.resolve_sets(raw_set_code, raw_set)
+        if not sets and norm_name(raw_set) in PROMO_BUCKETS:
+            return self._from_promos(name, number, finish, tags)
         if not sets:
             return unmatched(f"unknown set {raw_set_code!r} ({raw_set})")
 
@@ -171,6 +187,17 @@ class MtgMatcher:
         if method_cap:
             method, conf, reason = method_cap
         return self._finish(cands, finish, method, conf, tags, reason=reason)
+
+    def _from_promos(self, name: str, number: str | None, finish: str, tags: set[str]) -> MatchResult:
+        """A card a store files under "Prerelease Cards", "FNM Promos" and the like: any promo set may hold it."""
+        cands = [p for p in self.cat.by_front_name.get(norm_name(name), []) if p.set_code in self.cat.promo_sets]
+        if not cands:
+            return unmatched(f"no promo printing of {name!r}")
+        hit = [p for p in cands if number and p.number_norm == number]
+        if len({p.set_code for p in hit}) == 1:
+            return self._finish(hit, finish, "promo+number", 0.9, tags, number_used=True, flavor=True)
+        return self._finish(hit or cands, finish, "promo", 0.6, tags,
+                            reason="store lists it under a general promo heading")
 
     def _by_name(self, sets: list[str], names: list[str]):
         for n in names:

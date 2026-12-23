@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import datetime as dt
 import sys
 from pathlib import Path
 
@@ -115,6 +116,58 @@ def cmd_search(args) -> int:
     return 0
 
 
+def cmd_stores(args) -> int:
+    from pricer.stores import STORES
+
+    for s in STORES:
+        games = "+".join(g for g, c in (("MTG", s.mtg), ("FaB", s.fab)) if c)
+        print(f"{s.site_id:<14} {s.name:<26} {games:<8} {s.host}{'   ' + s.notes if s.notes else ''}")
+    print(f"{len(STORES)} stores")
+    return 0
+
+
+CATALOGUE_MAX_AGE_DAYS = 6
+
+
+def _stale_catalogues(con, games) -> list[str]:
+    """Catalogues to download before matching: never loaded, or old enough that a new set may be missing."""
+    now = dt.datetime.now(dt.timezone.utc)
+    out = []
+    for g in games:
+        loaded = db.get_meta(con, f"catalogue_{g}_loaded_at")
+        if not loaded or now - dt.datetime.fromisoformat(loaded) > dt.timedelta(days=CATALOGUE_MAX_AGE_DAYS):
+            out.append(g)
+    return out
+
+
+def cmd_update_stores(args) -> int:
+    """Collect sale prices from the stores, then match what is new."""
+    from pricer.match.engine import match_listings
+    from pricer.scrape.update import GAMES, update_stores
+
+    con = _con(args)
+    games = [args.game] if args.game else list(GAMES)
+    if not args.no_catalogue:
+        for g in _stale_catalogues(con, games):
+            try:
+                cmd_catalogue(argparse.Namespace(db=args.db, game=g, cards_file=None, sets_file=None))
+            except OSError as e:
+                if not con.execute("SELECT 1 FROM printing WHERE game = ? LIMIT 1", (g,)).fetchone():
+                    raise
+                print(f"  could not download it ({e}); using the one already here")
+    print("Reading the stores, about one page a second each. This takes a while.", flush=True)
+    results = update_stores(con, args.store, games, max_pages=args.max_pages)
+    r = match_listings(con, rematch=False, retry_open=True)
+    ok = [x for x in results if x.products]
+    offers = sum(x.listings for x in results)
+    print(f"\n{offers:,} cards in stock at {len({x.store.site_id for x in ok})} stores. "
+          f"{r['matched']:,} newly matched to a printing, {r['review']:,} to review, {r['unmatched']:,} unmatched.")
+    failed = sorted({x.store.name for x in results if not x.products})
+    if failed:
+        print(f"Not read this time (their last known prices are kept): {', '.join(failed)}")
+    return 0 if ok else 1
+
+
 def cmd_phase1(args) -> int:
     """Everything in one go: catalogues, the three imports, matching and the report."""
     ns = argparse.Namespace(**vars(args))
@@ -180,6 +233,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("query", nargs="+")
     s.add_argument("--game", choices=["mtg", "fab"])
     s.set_defaults(func=cmd_search)
+
+    st = sub.add_parser("stores", help="list the stores whose sale prices can be collected")
+    st.set_defaults(func=cmd_stores)
+
+    u = sub.add_parser("update-stores", help="collect sale prices from the stores and match them")
+    u.add_argument("--store", action="append", help="only this store id (repeat for several); see `pricer stores`")
+    u.add_argument("--game", choices=["mtg", "fab"])
+    u.add_argument("--max-pages", type=int, default=100, help="stop each collection after this many pages of 250 (a quick test)")
+    u.add_argument("--no-catalogue", action="store_true", help="do not refresh card catalogues older than 6 days")
+    u.set_defaults(func=cmd_update_stores)
 
     ph = sub.add_parser("phase1", help="load catalogues, import CSVs, match and report in one go")
     ph.add_argument("--mtgmate")

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime as dt
 import io
 import json
 import os
@@ -24,8 +25,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from pricer import __version__ as VERSION
-from pricer import db
+from pricer import db, schedule
 from pricer import theme as th
+from pricer.stores import STORES
 from pricer.util import app_dir, data_dir, documents_dir, norm_name  # noqa: F401 - documents_dir re-exported
 
 APP_TITLE = "Pricer"
@@ -346,6 +348,19 @@ class PricerApp(tk.Tk):
                        "with any _part2, _part3 ... files beside them. Blank feeds are skipped.") \
             .grid(row=len(SOURCES), column=0, columnspan=4, sticky="w", pady=(8, 0))
 
+        shops = self._panel(f, f"Store sale prices  /  {len(STORES)} Australian stores", fill="x", pady=(12, 0))
+        stores_btn = ttk.Button(shops, text="\u21bb  UPDATE STORE PRICES", style="Accent.TButton",
+                                command=lambda: self.run_job("stores"))
+        stores_btn.pack(side="left")
+        self.weekly_var = tk.BooleanVar(value=schedule.is_on())
+        weekly = ttk.Checkbutton(shops, text=f"Update every week by itself ({schedule.WHEN})", variable=self.weekly_var,
+                                 command=self.toggle_weekly, style="Panel.TCheckbutton")
+        weekly.pack(side="left", padx=(16, 0))
+        if not schedule.supported():
+            weekly.configure(state="disabled")
+        self.stores_info = tk.StringVar(value=self._last_store_update())
+        ttk.Label(shops, textvariable=self.stores_info, style="PanelMuted.TLabel").pack(side="right")
+
         acts = ttk.Frame(f, padding=(0, 12))
         acts.pack(fill="x")
         self.run_buttons = [
@@ -355,6 +370,7 @@ class PricerApp(tk.Tk):
         ]
         for b in self.run_buttons:
             b.pack(side="left", padx=(0, 8))
+        self.run_buttons.append(stores_btn)
         ttk.Button(acts, text="Latest report", style="Ghost.TButton", command=self._open_report).pack(side="right")
         ttk.Button(acts, text="Reports", style="Ghost.TButton",
                    command=lambda: open_path(self.ws / "reports")).pack(side="right")
@@ -373,6 +389,25 @@ class PricerApp(tk.Tk):
         sb.pack(side="right", fill="y")
         self.log.pack(fill="both", expand=True)
         self._log(f"Database   {self.db_path}\nWorkspace  {self.ws}\n")
+
+    def _last_store_update(self) -> str:
+        con = self._read_con()
+        last, n = con.execute("SELECT MAX(finished_at), COUNT(DISTINCT site_id) FROM scrape_run WHERE kind = 'scrape' "
+                              "AND rows_seen > 0 AND finished_at > datetime('now', '-60 days')").fetchone()
+        con.close()
+        if not last:
+            return "Not collected yet"
+        when = dt.datetime.fromisoformat(last).astimezone()
+        return f"Last collected {when:%a %d %b %H:%M} from {n} stores"
+
+    def toggle_weekly(self) -> None:
+        """Turn the weekly Windows task on or off, and show what Windows really has afterwards."""
+        try:
+            (schedule.turn_on if self.weekly_var.get() else schedule.turn_off)()
+            self._log(f"Weekly update {'on: ' + schedule.WHEN if self.weekly_var.get() else 'off'}\n", "head")
+        except OSError as e:
+            messagebox.showerror(APP_TITLE, f"Windows did not accept the weekly update:\n\n{e}", parent=self)
+        self.weekly_var.set(schedule.is_on())
 
     def _browse(self, var: tk.StringVar) -> None:
         start = Path(var.get()).parent if var.get() else self.ws / "inputs"
@@ -400,7 +435,7 @@ class PricerApp(tk.Tk):
     def run_job(self, kind: str) -> None:
         if self.busy:
             return
-        files = {k: v.get().strip() for k, v in self.file_vars.items()}
+        files = {k: v.get().strip() for k, v in self.file_vars.items()} if kind != "stores" else {}
         missing = [p for p in files.values() if p and not Path(p).is_file()]
         if missing:
             messagebox.showerror(APP_TITLE, "File not found:\n" + "\n".join(missing), parent=self)
@@ -439,7 +474,9 @@ class PricerApp(tk.Tk):
         try:
             with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
                 out = str(self.ws / "reports")
-                if kind == "rematch":
+                if kind == "stores":
+                    cli.cmd_update_stores(_store_args(self.db_path))
+                elif kind == "rematch":
                     ns = argparse.Namespace(db=str(self.db_path), site=None, game=None, new_only=False, out=out)
                     cli.cmd_match(ns)
                     cli.cmd_report(ns)
@@ -467,6 +504,7 @@ class PricerApp(tk.Tk):
                     self._set_busy(False)
                     self._log(f"{payload.upper()} complete\n", "head")
                     self.refresh_status()
+                    self.stores_info.set(self._last_store_update())
                     self.load_review()
                 elif kind == "error":
                     self._set_busy(False)
@@ -515,12 +553,13 @@ class PricerApp(tk.Tk):
         self._set_game("All", search=False)
         ttk.Button(top, text="SEARCH", style="Accent.TButton", command=self.do_search).pack(side="left", padx=(10, 0))
 
-        self.search_info = tk.StringVar(value="Type a card name or Multiverse ID and press Enter. Green = best cash bid the store is still buying at.")
+        self.search_info = tk.StringVar(value="Type a card name or Multiverse ID and press Enter. "
+                                            "Cyan = lowest near mint price, green = best cash bid still open.")
         ttk.Label(f, textvariable=self.search_info, style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
 
         cols = ("card", "set", "num", "finish", "tags", "mv", "site", "sell", "buy_cash", "buy_credit")
         heads = ("CARD", "SET", "#", "FINISH", "VARIANT", "MULTIVERSE", "STORE", "ASK  (SELL)", "BID  (CASH)", "BID  (CREDIT)")
-        widths = (230, 55, 60, 80, 140, 105, 110, 130, 120, 120)
+        widths = (230, 55, 60, 80, 140, 105, 170, 150, 120, 120)
         self.search_tree = self._tree(f, "search", cols, heads, widths, numeric=("sell", "buy_cash", "buy_credit", "num"))
 
     def _set_game(self, g: str, search: bool = True) -> None:
@@ -531,7 +570,7 @@ class PricerApp(tk.Tk):
             self.do_search()
 
     def do_search(self) -> None:
-        from pricer.search import best_bid_sites, search
+        from pricer.search import best_bid_sites, condition_label, lowest_ask_sites, ordered_sites, search
 
         q = self.search_var.get().strip()
         if not q:
@@ -548,9 +587,10 @@ class PricerApp(tk.Tk):
         t.delete(*t.get_children())
         n = 0
         for d in results:
-            best = best_bid_sites(d)
+            best, low = best_bid_sites(d), lowest_ask_sites(d)
             first = True
-            for site, sides in sorted(d["sites"].items()):
+            for site in ordered_sites(d):
+                sides = d["sites"][site]
                 cells = []
                 for side, _label in SIDES:
                     if side in sides:
@@ -559,21 +599,26 @@ class PricerApp(tk.Tk):
                             cells.append("not buying")
                             continue
                         extra = "" if qty is None else f"  x{qty}"
+                        if side == "sell":
+                            extra += f"  {condition_label(d, site)}" if condition_label(d, site) else ""
+                            extra += "  LOWEST" if site in low else ""
                         cells.append(("-" if price is None else f"{price:,.2f}") + extra)
                     else:
                         cells.append("")
                 tags = ["odd"] if n % 2 else []
                 if site in best and len(d["sites"]) > 1:
                     tags.append("best")  # the highest cash bid wins over the dimmed repeat-row style
+                elif site in low:
+                    tags.append("low")
                 elif not first:
                     tags.append("cont")
                 t.insert("", "end", tags=tags,
                          values=(d["name"], d["set"], d["number"], d["finish"], _pretty_tags(d["tags"]), d["multiverse"],
-                                 site.upper(),
+                                 d["site_names"][site].upper(),
                                  *cells))
                 first = False
             n += 1
-        self.search_info.set(f"{len(results)} printing(s)  /  AUD  /  x = stock on sell side, quantity wanted on bid side"
+        self.search_info.set(f"{len(results)} printing(s)  /  AUD  /  near mint unless marked  /  x = stock on sell side, quantity wanted on bid side"
                              if results else "No matches (has an update been run?)")
 
     # ----------------------------------------------------------------- Reconcile (review)
@@ -904,7 +949,29 @@ def _guess_name(title: str) -> str:
     return " ".join("".join(out).split())
 
 
+def _store_args(db_path) -> argparse.Namespace:
+    return argparse.Namespace(db=str(db_path), store=None, game=None, max_pages=100, no_catalogue=False)
+
+
+def update_stores_unattended() -> int:
+    """The weekly task: no window, everything it says goes to reports/store_update.log."""
+    from pricer import cli
+
+    with open(workspace() / "reports" / "store_update.log", "w", encoding="utf-8", buffering=1) as log, \
+            contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+        print(f"Store update started {dt.datetime.now():%Y-%m-%d %H:%M}")
+        try:
+            code = cli.cmd_update_stores(_store_args(db.default_db_path()))
+        except Exception:
+            traceback.print_exc()
+            code = 1
+        print(f"Finished {dt.datetime.now():%Y-%m-%d %H:%M}")
+    return code
+
+
 def main() -> int:
+    if schedule.FLAG in sys.argv[1:]:
+        return update_stores_unattended()
     if sys.platform == "win32":
         with contextlib.suppress(Exception):  # crisp text on high-DPI screens
             import ctypes

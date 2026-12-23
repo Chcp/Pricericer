@@ -24,10 +24,11 @@ echo   4. Save decisions from an edited review queue CSV
 echo   5. Open the latest match report
 echo   6. Open the reports folder
 echo   7. Open the inputs folder (put the store CSVs here)
+echo   8. Update store sale prices from the web (takes a while)
 echo   0. Exit
 echo.
 set "CHOICE="
-set /p "CHOICE=  Choose 0-7 and press Enter: "
+set /p "CHOICE=  Choose 0-8 and press Enter: "
 if "!CHOICE!"=="1" goto :refresh
 if "!CHOICE!"=="2" goto :search
 if "!CHOICE!"=="3" goto :rematch
@@ -35,6 +36,7 @@ if "!CHOICE!"=="4" goto :review
 if "!CHOICE!"=="5" goto :open_report
 if "!CHOICE!"=="6" goto :open_reports
 if "!CHOICE!"=="7" goto :open_inputs
+if "!CHOICE!"=="8" goto :stores
 if "!CHOICE!"=="0" goto :end
 goto :menu
 
@@ -82,6 +84,11 @@ set "OPEN="
 set /p "OPEN=  Open the match report now? (Y/N): "
 if /i "!OPEN!"=="Y" goto :open_report
 goto :menu
+
+:stores
+echo.
+%PY% -m pricer update-stores
+goto :pause_menu
 
 :search
 echo.

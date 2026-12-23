@@ -52,8 +52,9 @@ def methods(con: sqlite3.Connection) -> list[sqlite3.Row]:
 
 
 def overlap(con: sqlite3.Connection) -> list[dict]:
+    """How many SKUs each two imported sites share. The scraped stores are left out: that would be 700 pairs."""
     out = []
-    sites = con.execute("SELECT DISTINCT site_id, game FROM listing").fetchall()
+    sites = con.execute("SELECT DISTINCT site_id, game FROM listing WHERE site_key NOT LIKE 'shopify:%'").fetchall()
     by_game: dict[str, list[str]] = {}
     for r in sites:
         by_game.setdefault(r["game"], []).append(r["site_id"])

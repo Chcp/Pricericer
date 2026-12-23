@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from pricer.stores import STORES
+
 SITES = [
     # site_id, name, country, currency, platform, url, gst_included, credit_multiplier, login_required, anchor, notes
     ("mtgmate", "MTG Mate", "AU", "AUD", "custom", "https://www.mtgmate.com.au", 1, 1.25, 1, 0,
@@ -24,5 +26,5 @@ def seed_sites(con: sqlite3.Connection) -> None:
         """INSERT OR IGNORE INTO site (site_id, name, country, currency, platform, url, gst_included,
                credit_multiplier, login_required, is_market_anchor, notes)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        SITES,
+        SITES + [(s.site_id, s.name, "AU", "AUD", "shopify", s.url, 1, None, 0, 0, s.notes or None) for s in STORES],
     )
