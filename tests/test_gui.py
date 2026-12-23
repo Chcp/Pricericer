@@ -101,3 +101,63 @@ def test_scale_bar_and_zoom(app):
     assert app.scale_bar.winfo_manager() == ""
     app.set_ui_scale(1.0)
     assert app.f["mono"].cget("size") == base
+
+
+def _drag(app, tree, col, dx):
+    """Drag a column's right-hand edge with real mouse events."""
+    app.update()
+    cols = tree["columns"]
+    x = sum(tree.column(c, "width") for c in cols[:cols.index(col) + 1]) - 1
+    assert tree.identify_region(x, 12) == "separator"
+    tree.event_generate("<Motion>", x=x, y=12)
+    tree.event_generate("<ButtonPress-1>", x=x, y=12)
+    tree.event_generate("<B1-Motion>", x=x + dx, y=12)
+    tree.event_generate("<ButtonRelease-1>", x=x + dx, y=12)
+    app.update()
+
+
+def test_columns_can_be_resized_and_are_remembered(app):
+    app.geometry("1280x800")
+    app.nb.select(0)
+    app.update()
+    t = app.search_tree
+    if not t.winfo_viewable():
+        pytest.skip("window not mapped")
+    assert sum(t.column(c, "width") for c in t["columns"]) >= t.winfo_width() - 10  # fills the window at first
+    for col, dx in (("card", -90), ("card", 60), ("tags", 20), ("buy_credit", 40)):
+        before = app.sizers["search"].widths()
+        _drag(app, t, col, dx)
+        after = app.sizers["search"].widths()
+        assert abs(after[col] - before[col] - dx) <= 6                                # the edge stays where it is dropped
+        assert {c: w for c, w in after.items() if c != col} == {c: w for c, w in before.items() if c != col}
+    widths = app.sizers["search"].widths()
+    app.geometry("1400x800")
+    app.update()
+    assert app.sizers["search"].widths() == widths                                  # kept when the window changes
+    assert gui.load_settings()["columns"]["search"] == widths                       # and for the next launch
+
+    again = gui.ttk.Treeview(app, columns=t["columns"], show="headings")
+    assert gui.ColumnSizer(again, "search", gui.load_settings(), app.f, flex=("card",)).widths() == widths
+    again.destroy()
+
+    app.reset_columns()
+    assert "columns" not in gui.load_settings()
+    assert app.sizers["search"].widths()["tags"] == app.sizers["search"].defaults["tags"]
+
+
+def test_double_click_fits_column_to_contents(app):
+    t = app.search_tree
+    row = t.insert("", "end", values=("A very long card name that does not fit the default column width at all", "SLD"))
+    app.sizers["search"].fit("card")
+    assert t.column("card", "width") >= app.f["mono"].measure(t.set(row, "card"))
+    app.sizers["search"].fit("set")
+    assert t.column("set", "width") < 100
+    t.delete(row)
+    app.reset_columns()
+
+
+def test_bad_saved_widths_are_ignored(app):
+    t = gui.ttk.Treeview(app, columns=("card", "set"), show="headings")
+    for bad in ([], {"search": 3}, {"search": {"gone": 90, "set": "wide"}}):
+        assert gui.ColumnSizer(t, "search", {"columns": bad}, app.f).custom is False
+    t.destroy()

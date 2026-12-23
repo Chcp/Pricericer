@@ -147,6 +147,7 @@ class PricerApp(tk.Tk):
         self.busy = False
         self.f = th.apply(self)
         self.settings = load_settings()
+        self.sizers: dict[str, ColumnSizer] = {}
         self.scale = th.set_scale(self, self.f, float(self.settings.get("scale", 1.0)))
 
         self._build_menu()
@@ -213,6 +214,8 @@ class PricerApp(tk.Tk):
         vm.add_command(label="Zoom in", accelerator="Ctrl +", command=lambda: self.set_ui_scale(self.scale + 0.1))
         vm.add_command(label="Zoom out", accelerator="Ctrl -", command=lambda: self.set_ui_scale(self.scale - 0.1))
         vm.add_command(label="Actual size (100%)", accelerator="Ctrl 0", command=lambda: self.set_ui_scale(1.0))
+        vm.add_separator()
+        vm.add_command(label="Reset column widths", command=self.reset_columns)
         view_btn["menu"] = vm
         view_btn.pack(side="left")
 
@@ -255,6 +258,13 @@ class PricerApp(tk.Tk):
         self.scale_text.set(f"{round(self.scale * 100)}%")
         self.settings["scale"] = self.scale
         save_settings(self.settings)
+
+    def reset_columns(self) -> None:
+        """Put every table back to its default column widths."""
+        self.settings.pop("columns", None)
+        save_settings(self.settings)
+        for sizer in self.sizers.values():
+            sizer.reset()
 
     # ----------------------------------------------------------------- header: wordmark, KPIs, state, clock
     def _build_header(self) -> None:
@@ -511,7 +521,7 @@ class PricerApp(tk.Tk):
         cols = ("card", "set", "num", "finish", "tags", "mv", "site", "sell", "buy_cash", "buy_credit")
         heads = ("CARD", "SET", "#", "FINISH", "VARIANT", "MULTIVERSE", "STORE", "ASK  (SELL)", "BID  (CASH)", "BID  (CREDIT)")
         widths = (230, 55, 60, 80, 140, 105, 110, 130, 120, 120)
-        self.search_tree = self._tree(f, cols, heads, widths, numeric=("sell", "buy_cash", "buy_credit", "num"))
+        self.search_tree = self._tree(f, "search", cols, heads, widths, numeric=("sell", "buy_cash", "buy_credit", "num"))
 
     def _set_game(self, g: str, search: bool = True) -> None:
         self.game_var.set(g)
@@ -579,7 +589,7 @@ class PricerApp(tk.Tk):
         cols = ("site", "title", "set", "variant", "num", "finish", "status", "conf", "suggestion", "reason")
         heads = ("STORE", "LISTING", "SET", "VARIANT", "#", "FINISH", "STATUS", "CONF", "SUGGESTED PRINTING", "REASON")
         widths = (90, 240, 60, 110, 50, 70, 80, 60, 260, 200)
-        self.review_tree = self._tree(f, cols, heads, widths, numeric=("conf", "num"))
+        self.review_tree = self._tree(f, "review", cols, heads, widths, numeric=("conf", "num"))
         self.review_tree.bind("<Double-1>", lambda e: self.pick_sku()
                               if self.review_tree.identify_region(e.x, e.y) == "cell" else None)
 
@@ -676,16 +686,17 @@ class PricerApp(tk.Tk):
                   lambda sku: self._apply([(iid, lid, sku) for iid, lid in chosen], "desktop app: chosen"))
 
     # ----------------------------------------------------------------- shared
-    def _tree(self, parent, cols, heads, widths, numeric=()) -> ttk.Treeview:
+    def _tree(self, parent, name, cols, heads, widths, numeric=()) -> ttk.Treeview:
         box = ttk.Frame(parent, style="Panel.TFrame", padding=1)
         box.pack(fill="both", expand=True, pady=(10, 0))
         t = ttk.Treeview(box, columns=cols, show="headings", selectmode="extended")
         for c, h, w in zip(cols, heads, widths):
             anchor = "e" if c in numeric else "w"
             t.heading(c, text=h, anchor=anchor, command=lambda c=c, t=t: _sort_tree(t, c))
-            t.column(c, width=w, minwidth=40, anchor=anchor,
-                     stretch=c in ("card", "title", "suggestion", "reason"))
+            t.column(c, width=w, minwidth=ColumnSizer.MIN, anchor=anchor, stretch=False)
         th.style_tree(t)
+        self.sizers[name] = ColumnSizer(t, name, self.settings, self.f,
+                                        flex=("card", "title", "suggestion", "reason"))
         ys = ttk.Scrollbar(box, orient="vertical", command=t.yview)
         xs = ttk.Scrollbar(box, orient="horizontal", command=t.xview)
         t.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
@@ -695,6 +706,90 @@ class PricerApp(tk.Tk):
         box.rowconfigure(0, weight=1)
         box.columnconfigure(0, weight=1)
         return t
+
+
+class ColumnSizer:
+    """Column widths the user can drag, or double-click to fit, and that are remembered between launches.
+
+    Tk's own stretch columns re-fill the table as soon as a drag ends, which puts a dragged column straight
+    back. So no column uses stretch: the flex columns fill the window here until the first drag, and after
+    that the widths belong to the user (the horizontal scrollbar covers anything wider than the window).
+    """
+
+    MIN, MAX = 40, 2000
+
+    def __init__(self, t: ttk.Treeview, name: str, settings: dict, fonts: dict, flex=()) -> None:
+        self.t, self.name, self.settings, self.fonts = t, name, settings, fonts
+        self.defaults = self.widths()
+        self.flex = [c for c in t["columns"] if c in flex]
+        self.custom = False
+        self._restore()
+        self._before = self.widths()
+        t.bind("<Configure>", lambda _e: self.fill(), add="+")
+        t.bind("<ButtonPress-1>", self._press, add="+")
+        t.bind("<ButtonRelease-1>", lambda _e: t.after_idle(self._dropped), add="+")
+        t.bind("<Double-1>", self._double, add="+")
+
+    def widths(self) -> dict[str, int]:
+        return {c: int(self.t.column(c, "width")) for c in self.t["columns"]}
+
+    def _set(self, widths: dict[str, int]) -> None:
+        for c, w in widths.items():
+            self.t.column(c, width=w)
+
+    def _restore(self) -> None:
+        saved = self.settings.get("columns")
+        saved = saved.get(self.name) if isinstance(saved, dict) else None
+        if not isinstance(saved, dict):
+            return
+        ok = {c: max(self.MIN, min(self.MAX, w)) for c, w in saved.items()
+              if c in self.defaults and type(w) is int}  # ignores columns a later version renamed
+        self._set(ok)
+        self.custom = bool(ok)
+
+    def fill(self) -> None:
+        """Share spare window width between the flex columns, until the user has set widths."""
+        room = self.t.winfo_width() - 4  # borders
+        if self.custom or not self.flex or room < 50:
+            return
+        base = sum(self.defaults[c] for c in self.flex)
+        spare = room - sum(self.defaults.values())
+        self._set({c: max(self.defaults[c] * 3 // 5, self.defaults[c] + spare * self.defaults[c] // base)
+                   for c in self.flex})
+
+    def _press(self, _e) -> None:
+        self._before = self.widths()
+
+    def _dropped(self) -> None:
+        if self.t.winfo_exists() and self.widths() != self._before:
+            self._remember()
+
+    def _double(self, e):
+        if self.t.identify_region(e.x, e.y) != "separator":
+            return None
+        self.fit(self.t.column(self.t.identify_column(e.x), "id"))
+        return "break"
+
+    def fit(self, col: str) -> None:
+        """Make a column just wide enough for its heading and its longest value."""
+        longest = max((self.t.set(i, col) for i in self.t.get_children("")), key=len, default="")
+        need = max(self.fonts["mono"].measure(longest) + 16,
+                   self.fonts["small"].measure(self.t.heading(col, "text")) + 24)
+        self.t.column(col, width=max(self.MIN, min(self.MAX, need)))
+        self._remember()
+
+    def _remember(self) -> None:
+        self.custom = True
+        self._before = self.widths()
+        if not isinstance(self.settings.get("columns"), dict):
+            self.settings["columns"] = {}
+        self.settings["columns"][self.name] = self.widths()
+        save_settings(self.settings)
+
+    def reset(self) -> None:
+        self.custom = False
+        self._set(self.defaults)
+        self.fill()
 
 
 def _sort_tree(t: ttk.Treeview, col: str) -> None:

@@ -29,6 +29,9 @@ A self-contained Windows app (no Python needed to run it) with three tabs:
 **View > Scaling bar** shows a slider (75% to 200%) that resizes the whole interface; Ctrl +, Ctrl - and
 Ctrl 0 do the same from the keyboard. The size you choose is remembered.
 
+Drag the divider between two column headings to resize a column on Price board or Reconcile, or double-click it
+to fit the contents. Widths are remembered. **View > Reset column widths** restores the defaults.
+
 Everything lives in the app's own folder: `inputs`, `reports` and `data` (the live database, `data\pricer.db`).
 That is this repository when you run from source or from `dist\Pricer.exe`, and `Documents\Pricer` if the exe is moved
 elsewhere. The first start of 0.2 copies the old database from `%LOCALAPPDATA%\Pricer` and leaves the original alone.
