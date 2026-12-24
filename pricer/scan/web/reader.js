@@ -5,6 +5,7 @@ import { cut } from "./vision.js";
 
 const WIDE = 63, HIGH = 88, DENSE = 12.3, TALL = 2.6;                     // a card in millimetres; strips: pixels per millimetre, height in millimetres
 const LEGIBLE = 1.2;                                                      // the letters seen for sure (in steps of the net) that make a closer look worthwhile
+const READ = 1.5, FAR = 5;                                                // a number read letter for letter, and how far behind the next one must be to stop there
 const TILT = 0.011;                                                       // about half a degree, as a share of the card's height over its width
 
 /** Where the number is printed, by kind of card (the "line" of a printing): height, left edge, right edge, how far up and down to look (mm). */
@@ -54,11 +55,17 @@ export class Reader {
     return { T, C, d, off, tilt, sure };
   }
 
-  /** Strips above, on and below the expected height, then a closer look around the two surest. The edge found is often the sleeve's, not the card's. */
+  /** Strips above, on and below the expected height: the edge found is often the sleeve's, not the card's. */
   strips(pics, q, kind) {
-    const place = PLACES[kind], out = [], n = Math.round(place.reach / 0.9);
+    const place = PLACES[kind], n = Math.round(place.reach / 0.9), out = [];
     for (let i = -n; i <= n; i++) out.push(this.look(pics, q, place, i * 0.9, 0));
-    for (const s of out.filter((s) => s.sure > LEGIBLE).sort((a, b) => b.sure - a.sure).slice(0, 2)) {
+    return out;
+  }
+
+  /** A closer look around the two surest strips: a little higher, lower, and turned either way. */
+  closer(pics, q, kind, strips) {
+    const place = PLACES[kind], out = [];
+    for (const s of strips.filter((s) => s.sure > LEGIBLE).sort((a, b) => b.sure - a.sure).slice(0, 2)) {
       for (const tilt of [-TILT, TILT]) out.push(this.look(pics, q, place, s.off, tilt));
       for (const by of [-0.45, 0.45]) out.push(this.look(pics, q, place, s.off + by, 0));
     }
@@ -100,19 +107,43 @@ export class Reader {
   /**
    * How well each printing fits the small print. Returns {score, foil} per printing: foil above 0 leans to the star that
    * marks a foil card, below 0 to the dot of a plain one. A printing without a number gets no score.
+   * least: how many letters must be seen for sure to go on at all.
    */
-  compare(pics, q, cat, printings) {
-    const seen = new Map(), known = new Map(), out = new Map();
-    const strips = (kind) => { if (!seen.has(kind)) seen.set(kind, this.strips(pics, q, kind)); return seen.get(kind); };
-    const once = (kind, texts) => { const k = kind + texts.join("\n"); if (!known.has(k)) known.set(k, this.best(strips(kind), texts)); return known.get(k); };
+  compare(pics, q, cat, printings, least = 0) {
+    const kinds = new Map();
+    for (const p of printings) if (PLACES[cat.line[p]] && !kinds.has(cat.line[p])) kinds.set(cat.line[p], this.strips(pics, q, cat.line[p]));
+    if (least && ![...kinds.values()].flat().some((s) => s.sure >= least)) return new Map();
+    const first = this.fits(kinds, cat, printings);
+    if (settled(cat, first)) return first;
+    let more = 0;
+    for (const [kind, strips] of kinds) { const near = this.closer(pics, q, kind, strips); more += near.length; strips.push(...near); }
+    return more ? this.fits(kinds, cat, printings) : first;
+  }
+
+  fits(kinds, cat, printings) {
+    const known = new Map(), out = new Map(), editions = new Map();
+    const once = (kind, texts) => { const k = kind + texts.join("\n"); if (!known.has(k)) known.set(k, this.best(kinds.get(kind), texts)); return known.get(k); };
     for (const p of printings) {
       const kind = cat.line[p];
-      if (!PLACES[kind]) { out.set(p, null); continue; }
+      if (!kinds.has(kind)) { out.set(p, null); continue; }
       const t = texts(cat, p), star = t.code && once(kind, t.code.map((c) => c + "★")), dot = t.code && once(kind, t.code.map((c) => c + "•"));
-      out.set(p, { score: once(kind, t.number) + (t.mark ? once(kind, t.mark) : 0) + (t.code ? Math.max(star, dot) : 0), foil: t.code ? star - dot : 0 });
+      out.set(p, { score: once(kind, t.number) + (t.code ? Math.max(star, dot) : 0), foil: t.code ? star - dot : 0 });
+      if (t.mark) { const same = editions.get(t.number[0]) ?? []; same.push([p, once(kind, t.mark)]); editions.set(t.number[0], same); }
+    }
+    for (const same of editions.values()) {                               // editions share a number, so their mark only says which of them it is
+      const top = Math.max(...same.map(([, m]) => m));
+      for (const [p, m] of same) out.get(p).score += m - top;
     }
     return out;
   }
+}
+
+/** Whether one number was read letter for letter with every other one far behind, so that a closer look can change nothing. */
+function settled(cat, fits) {
+  const got = [...fits].filter(([, f]) => f).sort((a, b) => b[1].score - a[1].score);
+  if (!got.length || got[0][1].score < READ) return false;
+  const rival = got.find(([p]) => cat.numbers[p] !== cat.numbers[got[0][0]] || cat.set[p] !== cat.set[got[0][0]] || cat.edition[p] !== cat.edition[got[0][0]]);
+  return !rival || got[0][1].score - rival[1].score >= FAR;
 }
 
 /** Every way a printing's number can be written on the card. */

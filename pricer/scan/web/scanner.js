@@ -10,10 +10,12 @@ const ALIKE = 0.3;                                                        // pic
 const PICTURE = 12;                                                       // what a point of picture likeness weighs against the small print
 const CLEAR = 1, BLUR = 1.25;                                             // how far the best printing must be ahead of the next one, and how much further for every step its small print is off
 const READ = 1.5, READ_LEAD = 3;                                          // small print that names a card by itself: read letter for letter, and far ahead
+const COMMON = 1;                                                         // what twice as many stores selling a printing is worth when the small print leaves a doubt
 const UNREAD = -6;                                                        // what a printing without a number scores where others have one
+const TELLING = new Set([1, 4]), LETTERS = 3;                             // the kinds of small print long enough for that, and the letters that must be seen to try
 const LEGIBLE = 4 * 88;                                                   // pixels a card must be tall for its small print to be read at all
 
-const REPRINT = 0.5;                                                      // The List repeats a card, number and all, with a small mark added: take the original first
+const REPRINT = 0.5, AGAIN = /-|[ps]$/;                                   // The List and the stamped promos repeat a card, number and all, with a small mark added: take the original first
 const COVERED = 0.3;                                                      // a nameless place that lies this much on named cards is not a card
 
 const side = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -146,21 +148,23 @@ export class Scanner {
   /** The printings the picture allows, best first, whether one of them is clear, and whether its small print was read. */
   printing(pics, m) {
     const cat = this.cat, options = [];
-    for (const a of m.near) if (a.like >= m.like - ALIKE) for (const p of cat.ofArt(a.art)) if (cat.name[p] === m.name) options.push({ p, score: PICTURE * a.like - (cat.numbers[p].includes("-") ? REPRINT : 0), foil: 0, read: 0 });
+    for (const a of m.near) if (a.like >= m.like - ALIKE) for (const p of cat.ofArt(a.art)) if (cat.name[p] === m.name) options.push({ p, score: PICTURE * a.like - (AGAIN.test(cat.numbers[p]) ? REPRINT : 0), foil: 0, read: 0 });
     const number = (o) => cat.numbers[o.p].replace(/[ps★]+$/, "").replace(/^.*-/, "") + " " + cat.code[o.p] + " " + cat.edition[o.p];
     const several = new Set(options.map(number)).size > 1, fits = several || cat.line[options[0].p] === 1 || m.lead < SAFE ? this.reader.compare(pics, m.q, cat, options.map((o) => o.p)) : new Map();
     for (const o of options) { const f = fits.get(o.p); if (f) { o.score += f.score; o.foil = f.foil; o.read = f.score; } else if (f === null) { o.score += UNREAD; o.read = UNREAD; } }
-    options.sort((a, b) => b.score - a.score);
-    const other = options.find((o) => number(o) !== number(options[0]));
+    const rank = new Map(options.map((o) => [o, o.score + COMMON * Math.log2(1 + cat.sellers(o.p))]));
+    options.sort((a, b) => rank.get(b) - rank.get(a));                    // small print nobody can read: the printing most stores sell goes first, and the page asks
+    const other = options.filter((o) => number(o) !== number(options[0])).sort((a, b) => b.score - a.score)[0];
     return { options, clear: !other || options[0].score - other.score >= CLEAR + BLUR * Math.max(0, -options[0].read), read: options[0].read >= READ };
   }
 
   /** For a picture spoiled by glare: the look-alike whose small print is there letter for letter, if there is one. */
   byNumber(pics, ways) {
     const cat = this.cat;
-    for (const { near, q } of ways) {
-      const like = new Map(near.flatMap((a) => [...cat.ofArt(a.art)].map((p) => [p, a.like]))), options = [];
-      for (const [p, f] of this.reader.compare(pics, q, cat, [...like.keys()])) if (f) options.push({ p, score: PICTURE * like.get(p) + f.score, foil: f.foil, read: f.score });
+    for (const { near, q, like: top } of ways) {
+      if (top < ways[0].like - 0.1) continue;                             // clearly upside down
+      const like = new Map(near.flatMap((a) => [...cat.ofArt(a.art)].filter((p) => TELLING.has(cat.line[p])).map((p) => [p, a.like]))), options = [];
+      for (const [p, f] of this.reader.compare(pics, q, cat, [...like.keys()], LETTERS)) if (f) options.push({ p, score: PICTURE * like.get(p) + f.score, foil: f.foil, read: f.score });
       options.sort((a, b) => b.score - a.score);
       const [best] = options, name = best && cat.name[best.p], other = options.find((o) => cat.name[o.p] !== name);
       if (best && best.read >= READ && (!other || best.score - other.score >= READ_LEAD)) return { q, options: options.filter((o) => cat.name[o.p] === name) };

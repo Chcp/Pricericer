@@ -59,6 +59,9 @@ export class Catalogue {
     return { low: 0, next: 0, bid: 0, stores: 0 };
   }
 
+  /** How many stores sell a printing, in the finish most of them sell. */
+  sellers(p) { return Math.max(...this.stores.subarray(this.first[p], this.first[p + 1]), 0); }
+
   /** Everything the page shows about a printing. */
   describe(p) {
     const s = this.head.sets[this.set[p]], prices = {};
