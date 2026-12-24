@@ -79,6 +79,9 @@ def apply(root: tk.Tk) -> dict[str, tkfont.Font]:
     s.configure("PanelMuted.TLabel", background=PANEL, foreground=MUTED)
     s.configure("Panel.TCheckbutton", background=PANEL, foreground=TEXT, focuscolor=PANEL,
                 indicatorbackground=PANEL_2, indicatorforeground=ACCENT)
+    s.configure("Plain.TCheckbutton", background=BG, foreground=TEXT, focuscolor=BG,
+                indicatorbackground=PANEL_2, indicatorforeground=ACCENT)
+    s.map("Plain.TCheckbutton", background=[("active", BG)])
     s.map("Panel.TCheckbutton", background=[("active", PANEL)], foreground=[("disabled", MUTED)],
           indicatorbackground=[("disabled", PANEL)])
     s.configure("Section.TLabel", background=BG, foreground=MUTED, font=f["small"])

@@ -20,12 +20,13 @@ alerts come in later phases.
 
 ## Desktop app: Pricer.exe
 
-A self-contained Windows app (no Python needed to run it) with three tabs:
+A self-contained Windows app (no Python needed to run it) with four tabs:
 
 | Tab | What it does |
 | --- | --- |
 | Update prices | Pick the store CSVs (or drop them in the inputs folder), then Full refresh, Import + match, or Re-match. Progress shows in the log. |
 | Search | Every store's buy and sell price for each printing and finish. Click a column heading to sort. |
+| Card list | Paste a card list and get the lowest sale price and highest buylist price for every card (see [Card lists](#card-lists)). |
 | Review matches | The listings the matcher was unsure about: Accept suggestion, Choose printing (searches the catalogue) or No match. Select several rows with Ctrl/Shift. |
 
 **View > Scaling bar** shows a slider (75% to 200%) that resizes the whole interface; Ctrl +, Ctrl - and
@@ -47,6 +48,30 @@ powershell -ExecutionPolicy Bypass -File packaging\build_exe.ps1 -Shortcut
 
 This makes `dist\Pricer.exe` and, with `-Shortcut`, a Pricer shortcut on your Desktop. From source you can
 also run `py -m pricer.gui`.
+
+## Card lists
+
+**CARD LIST** (or `pricer list deck.txt --out priced.csv`) reads a pasted list and finds, for every card, the lowest near
+mint sale price and the highest cash bid across the stores. The summary gives both totals, what is not for sale or not
+recognised, and how many cards each store would get. **SAVE CSV** and **COPY TABLE** give every line with its prices.
+The format is recognised by itself:
+
+| Format | Looks like |
+| --- | --- |
+| Moxfield text | `1 Sol Ring (CMM) 703 *F*`. Set, number and `*F*` (foil) / `*E*` (etched) are optional; headings and `#tags` are skipped |
+| FaB deck list | `3x Sink Below (red)`, with Fabrary's headings. A card id, `(WTR215)`, picks the printing |
+| Pricer list | A table with a heading row, comma or tab separated: `Qty,Game,Name,Set,Number,Finish,Edition,Variant,SKU` |
+
+The Pricer list is the exact one, for both games. A row needs a name, a set and number, or a SKU; columns may come in any
+order, may be left out, and unknown ones are ignored, so most collection sheets work as they are (Moxfield's collection
+CSV too). Finish is `nonfoil`, `foil`, `etched`, `standard`, `rainbow`, `cold`, `gold cold` or `any`; blank means not foil.
+The saved CSV is itself a Pricer list: paste it back later to price the same cards again.
+
+- A line that names no printing is priced as the cheapest one. Its bid is shown with a `?` and left out of the total,
+  because it depends on which printing you have. **Any printing** does this for the whole list.
+- A card with no near mint copy for sale shows its cheapest played or ungraded one, marked as such.
+- Quantities follow the stock and buy limits stores publish. Most publish neither, and are taken to have enough.
+- Bids are cash. The CSV also has the same store's credit price.
 
 ## Store sale prices
 
@@ -140,6 +165,7 @@ pricer import gameology gameology_buylist.csv
 pricer import goodgames-fab goodgames_fab_sell.csv
 pricer match
 pricer report
+pricer list deck.txt --out priced.csv       # lowest sale and highest bid for every card on a list
 pricer search jace mind sculptor            # each site's latest NM buy and sell for matching cards
 ```
 

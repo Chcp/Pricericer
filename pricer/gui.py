@@ -39,6 +39,21 @@ SOURCES = (
     ("gameology", "Gameology buylist", "gameology_buylist.csv"),
     ("gg_fab", "Good Games FaB sell prices", "goodgames_fab_sell.csv"),
 )
+LIST_HELP = """\
+Paste any of these on the left and press PRICE LIST.
+
+MOXFIELD TEXT  (*F* foil, *E* etched)
+1 Sol Ring (CMM) 703 *F*
+4 Lightning Bolt
+
+FAB DECK LIST
+3x Sink Below (red)
+
+PRICER LIST  (a table with a heading row, from a sheet or CSV)
+Qty,Game,Name,Set,Number,Finish,Edition
+1,MTG,Sol Ring,CMM,703,foil,
+2,FaB,Sink Below,WTR,WTR215,rainbow,unlimited"""
+
 SIDES = (("sell", "Sell"), ("buy_cash", "Buy cash"), ("buy_credit", "Buy credit"))
 
 
@@ -162,6 +177,7 @@ class PricerApp(tk.Tk):
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=14, pady=(10, 0))
         self._build_search_tab()
+        self._build_list_tab()
         self._build_update_tab()
         self._build_review_tab()
 
@@ -507,6 +523,12 @@ class PricerApp(tk.Tk):
                     self.refresh_status()
                     self.stores_info.set(self._last_store_update())
                     self.load_review()
+                elif kind == "list":
+                    self._show_list(*payload)
+                elif kind == "list_error":
+                    self.list_button.configure(state="normal")
+                    self.list_info.set("The list was not priced.")
+                    messagebox.showerror(APP_TITLE, f"Could not price the list:\n\n{payload}", parent=self)
                 elif kind == "error":
                     self._set_busy(False)
                     self._log(f"FAILED  {payload}\n", "err")
@@ -621,6 +643,174 @@ class PricerApp(tk.Tk):
             n += 1
         self.search_info.set(f"{len(results)} printing(s)  /  AUD  /  near mint unless marked  /  x = stock on sell side, quantity wanted on bid side"
                              if results else "No matches (has an update been run?)")
+
+    # ----------------------------------------------------------------- Card list
+    def _build_list_tab(self) -> None:
+        f = ttk.Frame(self.nb, padding=(0, 14, 0, 0))
+        self.nb.add(f, text="CARD LIST")
+        f.columnconfigure(0, weight=1)
+        f.rowconfigure(0, weight=2, uniform="part")       # the list and its table share whatever height there is
+        f.rowconfigure(3, weight=3, uniform="part")
+        top = ttk.Frame(f)
+        top.grid(row=0, column=0, sticky="nsew")
+        top.rowconfigure(0, weight=1)
+        top.columnconfigure(0, weight=1, uniform="half")
+        top.columnconfigure(1, weight=1, uniform="half")
+        self.list_text = self._text_panel(top, 0, "Paste a card list")
+        self.list_text.configure(undo=True, insertbackground=th.ACCENT)
+        self.list_summary = self._text_panel(top, 1, "Summary")
+        self.list_summary.configure(wrap="word")
+        for tag, colour in (("head", th.ACCENT), ("sell", th.UP), ("warn", th.WARN)):
+            self.list_summary.tag_configure(tag, foreground=colour)
+        self._write_summary(LIST_HELP)
+
+        bar = ttk.Frame(f, padding=(0, 10, 0, 0))
+        bar.grid(row=1, column=0, sticky="ew")
+        self.list_button = ttk.Button(bar, text="PRICE LIST", style="Accent.TButton", command=self.price_card_list)
+        self.list_button.pack(side="left")
+        ttk.Button(bar, text="Open file", command=self.open_card_list).pack(side="left", padx=8)
+        ttk.Button(bar, text="Clear", style="Ghost.TButton", command=self.clear_card_list).pack(side="left")
+        self.any_printing = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bar, text="Any printing (ignore set and number)", variable=self.any_printing,
+                        style="Plain.TCheckbutton").pack(side="left", padx=(12, 0))
+        self.list_outputs = [ttk.Button(bar, text="SAVE CSV", command=self.save_card_list, state="disabled"),
+                             ttk.Button(bar, text="COPY TABLE", command=self.copy_card_list, state="disabled")]
+        for b in self.list_outputs:
+            b.pack(side="right", padx=(8, 0))
+        self.list_info = tk.StringVar(value="Every price is per card, in AUD.")
+        ttk.Label(f, textvariable=self.list_info, style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        table = ttk.Frame(f)
+        table.grid(row=3, column=0, sticky="nsew")
+
+        cols = ("qty", "card", "set", "num", "finish", "ask", "ask_store", "bid", "bid_store", "share", "note")
+        heads = ("QTY", "CARD", "SET", "#", "FINISH", "LOWEST SALE", "STORE", "BEST BID (CASH)", "STORE", "BID / SALE", "NOTE")
+        widths = (45, 230, 55, 70, 80, 110, 150, 130, 100, 80, 190)
+        self.list_tree = self._tree(table, "list", cols, heads, widths, numeric=("qty", "num", "ask", "bid", "share"))
+        self.list_tree.bind("<Double-1>", self._list_to_board, add="+")
+        self.priced: list = []
+
+    def _text_panel(self, parent, column: int, title: str) -> tk.Text:
+        outer = ttk.Frame(parent, style="Panel.TFrame", padding=(14, 10, 14, 12))
+        outer.grid(row=0, column=column, sticky="nsew", padx=(0, 6) if column == 0 else (6, 0))
+        ttk.Label(outer, text=title.upper(), style="PanelSection.TLabel").pack(anchor="w", pady=(0, 8))
+        t = tk.Text(outer, height=3, width=20, wrap="none", font=self.f["mono_s"], bg=th.PANEL, fg=th.TEXT, relief="flat",
+                    borderwidth=0, highlightthickness=0, selectbackground=th.ACCENT_DIM, padx=4, pady=2)
+        sb = ttk.Scrollbar(outer, command=t.yview)
+        t.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        t.pack(fill="both", expand=True)
+        return t
+
+    def _write_summary(self, text: str) -> None:
+        t = self.list_summary
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        for line in text.split("\n"):
+            tag = ("head" if line.startswith(("LOWEST", "WHERE", "MOXFIELD", "FAB", "PRICER")) else "sell" if line.startswith("HIGHEST")
+                   else "warn" if line.startswith("NOT ") else "")
+            t.insert("end", line + "\n", tag)
+        t.configure(state="disabled")
+
+    def open_card_list(self) -> None:
+        p = filedialog.askopenfilename(parent=self, title="Open a card list",
+                                       filetypes=[("Card lists", "*.txt *.csv *.dek"), ("All files", "*.*")])
+        if not p:
+            return
+        try:
+            text = Path(p).read_text(encoding="utf-8-sig", errors="replace")
+        except OSError as e:
+            messagebox.showerror(APP_TITLE, f"Could not open the file:\n\n{e}", parent=self)
+            return
+        self.list_text.delete("1.0", "end")
+        self.list_text.insert("1.0", text)
+        self.price_card_list()
+
+    def clear_card_list(self) -> None:
+        self.list_text.delete("1.0", "end")
+        self.list_tree.delete(*self.list_tree.get_children())
+        self.priced = []
+        for b in self.list_outputs:
+            b.configure(state="disabled")
+        self._write_summary(LIST_HELP)
+        self.list_info.set("Every price is per card, in AUD.")
+
+    def price_card_list(self) -> None:
+        text = self.list_text.get("1.0", "end")
+        if not text.strip():
+            self.list_info.set("Paste a list on the left first.")
+            return
+        self.list_button.configure(state="disabled")
+        self.list_info.set("Pricing the list ...")
+        threading.Thread(target=self._price_job, args=(text, self.any_printing.get()), daemon=True).start()
+
+    def _price_job(self, text: str, any_printing: bool) -> None:
+        from pricer import cardlist
+
+        try:
+            cards = cardlist.parse(text)
+            con = self._read_con()
+            try:
+                lines = cardlist.price_list(con, cards, any_printing)
+            finally:
+                con.close()
+            self.q.put(("list", (cards.format, lines)))
+        except Exception as e:  # shown to the user by _drain_queue
+            self.q.put(("list_error", f"{type(e).__name__}: {e}"))
+
+    def _show_list(self, fmt: str, lines: list) -> None:
+        from pricer import cardlist
+        from pricer.search import CONDITION_LABEL
+
+        self.priced = lines
+        self.list_button.configure(state="normal")
+        for b in self.list_outputs:
+            b.configure(state="normal" if lines else "disabled")
+        self._write_summary(cardlist.summary_text(fmt, lines))
+        t = self.list_tree
+        t.delete(*t.get_children())
+        for n, x in enumerate(lines):
+            k, a, b = x.shown, x.ask, x.bid
+            ask = f"{a.price:,.2f}" + ("" if a.condition == "NM" else f"  {CONDITION_LABEL.get(a.condition, a.condition)}") if a else ""
+            tags = ["odd"] if n % 2 else []
+            tags += [] if x.skus else ["ask"]
+            t.insert("", "end", tags=tags, values=(
+                x.item.qty, x.name, k["set_code"].upper() if k else x.item.set.upper(),
+                k["collector_number"] if k else x.item.number, k["finish"] if k else "",
+                ask, a.store.upper() if a else "", (f"{b.price:,.2f}" + ("" if x.exact else "  ?")) if b else "",
+                b.store.upper() if b else "", "" if x.bid_share is None else f"{x.bid_share:.0%}", x.notes()))
+        self.list_info.set(f"{len(lines):,} lines  /  AUD per card  /  near mint unless marked  /  ? = the bid depends on which "
+                           "printing you have  /  double-click a card to see every store" if lines else "No cards found in that text.")
+
+    def _list_to_board(self, e) -> None:
+        if self.list_tree.identify_region(e.x, e.y) != "cell":
+            return
+        x = next((x for x in self.priced if x.skus and x.name == self.list_tree.set(self.list_tree.identify_row(e.y), "card")), None)
+        if x:
+            self.search_var.set(x.name)
+            self._set_game({"mtg": "MTG", "fab": "FaB"}[x.skus[0]["game"]])
+            self.nb.select(0)
+
+    def copy_card_list(self) -> None:
+        from pricer.cardlist import to_text
+
+        self.clipboard_clear()
+        self.clipboard_append(to_text(self.priced, "\t"))
+        self.list_info.set("Copied. Paste it into Excel or Google Sheets, or back into this screen later.")
+
+    def save_card_list(self) -> None:
+        from pricer.cardlist import write_csv
+
+        p = filedialog.asksaveasfilename(parent=self, title="Save the priced list", initialdir=str(self.ws / "reports"),
+                                         initialfile=f"card_list_{time.strftime('%Y-%m-%d_%H%M')}.csv", defaultextension=".csv",
+                                         filetypes=[("CSV files", "*.csv")])
+        if not p:
+            return
+        try:
+            write_csv(self.priced, p)
+        except OSError as e:  # usually: the file is open in Excel
+            messagebox.showerror(APP_TITLE, f"Could not save the file:\n\n{e}", parent=self)
+            return
+        self.list_info.set(f"Saved {p}")
 
     # ----------------------------------------------------------------- Reconcile (review)
     def _build_review_tab(self) -> None:
@@ -742,7 +932,7 @@ class PricerApp(tk.Tk):
             t.column(c, width=w, minwidth=ColumnSizer.MIN, anchor=anchor, stretch=False)
         th.style_tree(t)
         self.sizers[name] = ColumnSizer(t, name, self.settings, self.f,
-                                        flex=("card", "title", "suggestion", "reason"))
+                                        flex=("card", "title", "suggestion", "reason", "note"))
         ys = ttk.Scrollbar(box, orient="vertical", command=t.yview)
         xs = ttk.Scrollbar(box, orient="horizontal", command=t.xview)
         t.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)

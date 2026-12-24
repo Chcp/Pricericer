@@ -48,6 +48,8 @@ CREATE INDEX IF NOT EXISTS printing_set_name   ON printing (game, set_code, name
 CREATE INDEX IF NOT EXISTS printing_set_front  ON printing (game, set_code, front_norm);
 CREATE INDEX IF NOT EXISTS printing_set_number ON printing (game, set_code, collector_number);
 CREATE INDEX IF NOT EXISTS printing_number     ON printing (game, collector_number);
+CREATE INDEX IF NOT EXISTS printing_name       ON printing (game, name_norm);
+CREATE INDEX IF NOT EXISTS printing_front      ON printing (game, front_norm);
 
 -- Printing x finish. mtg: 'mtg:<scryfall id>:<finish>'; fab: 'fab:<printing unique_id>' (finish is part of a FaB printing).
 CREATE TABLE IF NOT EXISTS sku (
