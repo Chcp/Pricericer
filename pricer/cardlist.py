@@ -214,7 +214,8 @@ FINISH_SETS = {
 NOT_THE_CARD = {"memorabilia", "token", "minigame", "vanguard"}
 
 _SKUS = """SELECT k.sku_id, k.finish, p.printing_id, p.game, p.set_code, p.collector_number, p.name, p.name_norm,
-                  p.variant_tags, p.edition, p.pitch, p.oracle_id, p.tcgplayer_id, s.set_type
+                  p.variant_tags, p.edition, p.pitch, p.oracle_id, p.tcgplayer_id, s.set_type,
+                  s.name AS set_name
            FROM printing p JOIN sku k ON k.printing_id = p.printing_id
            LEFT JOIN card_set s ON s.game = p.game AND s.set_code = p.set_code WHERE """
 

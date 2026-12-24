@@ -1,3 +1,3 @@
 """Pricer: a local price database for Australian MTG and Flesh and Blood stores."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
