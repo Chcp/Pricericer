@@ -138,6 +138,40 @@ def cmd_list(args) -> int:
     return 0
 
 
+def cmd_scan(args) -> int:
+    """Name the cards on photos and write them as a list."""
+    from pricer import cardlist
+
+    try:
+        from pricer.scan import folder
+    except ImportError as e:
+        print(f"This command needs numpy and Pillow ({e.name} is missing). To install them: pip install -e .[scan]",
+              file=sys.stderr)
+        return 1
+    files = folder.photos(args.photos)
+    if not files:
+        print("No photos found.", file=sys.stderr)
+        return 1
+    con = _con(args)
+    cards = list(folder.scan(con, files, args.foil, args.condition, lambda text: print(text, flush=True)))
+    con.close()
+    known = [c for c in cards if c["sku"]]
+    marks = {"sure": " ", "check": "?", "unknown": "-"}
+    print()
+    for c in cards:
+        price = f"A${c['low'] / 100:,.2f}" if c["low"] and c["sku"] else ""
+        what = f"{c['name']}, {c['set'].upper()} {c['number']}, {c['finish']}" if c["sku"] else c["note"]
+        note = f"  {c['note']}" if c["state"] == "check" else ""
+        print(f"{marks[c['state']]} {c['place']:<28} {what:<62} {price:>10}{note}")
+    check, unknown = (sum(c["state"] == s for c in cards) for s in ("check", "unknown"))
+    print(f"\n{len(known)} cards, A${sum(c['low'] for c in known) / 100:,.2f} at the lowest store prices. "
+          f"{check} to check (?), {unknown} not recognised (-).")
+    if args.out:
+        Path(args.out).write_text(cardlist.table_text(known), encoding="utf-8-sig")
+        print(f"Saved {args.out}. It opens in Card list, or with: pricer list {args.out}")
+    return 0
+
+
 def cmd_stores(args) -> int:
     from pricer.scrape.slow import SLOW_STORES
     from pricer.stores import STORES
@@ -309,6 +343,13 @@ def build_parser() -> argparse.ArgumentParser:
     li.add_argument("--post", help="also write the list as a sale post for Facebook or a forum to this text file")
     li.add_argument("--any-printing", action="store_true", help="ignore set and number: the cheapest printing of each card")
     li.set_defaults(func=cmd_list)
+
+    sc = sub.add_parser("scan", help="name the cards on photos of binder pages, tables or single cards")
+    sc.add_argument("photos", nargs="+", help="photos, or folders with photos")
+    sc.add_argument("--out", help="write the cards as a Pricer list to this CSV file")
+    sc.add_argument("--foil", action="store_true", help="the cards are foils")
+    sc.add_argument("--condition", default="NM", choices=["NM", "LP", "MP", "HP", "DMG"])
+    sc.set_defaults(func=cmd_scan)
 
     st = sub.add_parser("stores", help="list the stores whose sale prices can be collected")
     st.set_defaults(func=cmd_stores)

@@ -32,7 +32,10 @@ $vpy = Join-Path $root ".build-venv\Scripts\python.exe"
 & $vpy -m PyInstaller --noconfirm --clean --onefile --windowed `
     --name Pricer `
     --add-data "$root\pricer\schema.sql;pricer" `
+    --add-data "$root\pricer\scan\data;pricer\scan\data" `
+    --add-data "$root\pricer\scan\web;pricer\scan\web" `
     --collect-submodules pricer `
+    --exclude-module numpy --exclude-module PIL `
     --distpath dist --workpath build --specpath build `
     packaging\pricer_app.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }

@@ -4,14 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pricer"
-version = "0.7.1"
+version = "0.8.0"
 description = "Local price database for Australian MTG and Flesh and Blood buy and sell lists"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "ruff==0.16.9"]
+scan = ["numpy>=1.24", "Pillow>=10.1"]         # only for `pricer scan`; the app and its scan page need nothing
+dev = ["pytest>=7", "ruff==0.16.9", "pricer[scan]"]
 
 [project.scripts]
 pricer = "pricer.cli:main"
@@ -23,7 +24,7 @@ pricer-gui = "pricer.gui:main"
 include = ["pricer*"]
 
 [tool.setuptools.package-data]
-pricer = ["schema.sql"]
+pricer = ["schema.sql", "scan/data/*", "scan/web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,4 +1,4 @@
-"""The window: menu, header, the four screens, the status bar, and what background jobs report back."""
+"""The window: menu, header, the five screens, the status bar, and what background jobs report back."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from pricer.gui.common import APP_TITLE, load_settings, open_path, save_settings
 from pricer.gui.list_tab import ListTab
 from pricer.gui.queries import db_counts, freshness
 from pricer.gui.review_tab import ReviewTab
+from pricer.gui.scan_tab import ScanTab
 from pricer.gui.search_tab import SearchTab
 from pricer.gui.update_tab import UpdateTab
 from pricer.gui.widgets import ColumnSizer
@@ -63,6 +64,7 @@ class PricerApp(tk.Tk):
         self.nb.pack(fill="both", expand=True, padx=self.px(14), pady=(self.px(10), 0))
         self.search_tab = SearchTab(self, self.nb)
         self.list_tab = ListTab(self, self.nb)
+        self.scan_tab = ScanTab(self, self.nb)
         self.update_tab = UpdateTab(self, self.nb)
         self.review_tab = ReviewTab(self, self.nb)
         self._bind_shortcuts()
@@ -176,7 +178,7 @@ class PricerApp(tk.Tk):
         """Keys for the main window; a dialog's own keys are left alone."""
         for key in ("<Control-f>", "<Control-F>"):
             self.bind(key, lambda _e: self.search_tab.focus_entry())
-        for n in range(4):
+        for n in range(5):
             self.bind(f"<Control-Key-{n + 1}>", lambda _e, n=n: self.nb.select(n))
 
     # ----------------------------------------------------------------- header: name, state, how fresh the prices are
@@ -272,6 +274,8 @@ class PricerApp(tk.Tk):
                     self.list_tab.show(*payload)
                 elif kind == "list_error":
                     self.list_tab.failed(payload)
+                elif kind == "scan":
+                    self.scan_tab.received(*payload)
                 elif kind == "error":
                     self._set_busy(False)
                     self.update_tab.log(f"FAILED  {payload}\n", "err")

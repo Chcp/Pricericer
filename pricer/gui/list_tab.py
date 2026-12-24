@@ -90,6 +90,7 @@ class ListTab(ttk.Frame):
         self.detail = tk.StringVar()                      # the picked row's note in full
         wrapping(ttk.Label(self, textvariable=self.detail, style="Muted.TLabel")).grid(row=4, column=0, sticky="ew",
                                                                                       pady=(app.px(6), 0))
+        self.source = ""                                  # "12 scanned cards", until they are priced
         self.priced: list = []
         self.rows: dict = {}                              # row -> the line of the priced list
         self.post_window: SalePostWindow | None = None
@@ -132,8 +133,13 @@ class ListTab(ttk.Frame):
         except OSError as e:
             messagebox.showerror(APP_TITLE, f"Could not open the file:\n\n{e}", parent=self.app)
             return
+        self.load(text)
+
+    def load(self, text: str, what: str = "") -> None:
+        """Put a list in the box and price it. `what` says where it came from; Ctrl+Z brings back what was there."""
         self.text.delete("1.0", "end")
         self.text.insert("1.0", text)
+        self.source = what
         self.price()
 
     def clear(self) -> None:
@@ -198,8 +204,9 @@ class ListTab(ttk.Frame):
                 ask, a.store if a else "", (f"{b.price:,.2f}" + ("   " if x.exact else "  ?")) if b else "",
                 b.store if b else "", "" if x.bid_share is None else f"{x.bid_share:.0%}", x.notes()))
             self.rows[row] = x
-        self.info.set(f"{len(lines):,} line{'' if len(lines) == 1 else 's'}  \u00b7  AUD per card  \u00b7  near mint unless "
-                      "marked  \u00b7  ? = the bid depends on which printing you have  \u00b7  double-click a card to see "
+        came, self.source = f"{self.source}  \u00b7  " if self.source else "", ""
+        self.info.set(came + f"{len(lines):,} line{'' if len(lines) == 1 else 's'}  \u00b7  AUD per card  \u00b7  near mint "
+                      "unless marked  \u00b7  ? = the bid depends on which printing you have  \u00b7  double-click a card to see "
                       "every store" if lines else "No cards found in that text.")
 
     def _describe(self, _e=None) -> None:
