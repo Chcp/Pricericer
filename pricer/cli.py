@@ -139,9 +139,8 @@ def cmd_list(args) -> int:
 
 
 def cmd_stores(args) -> int:
-    from pricer.stores import STORES
-
     from pricer.scrape.slow import SLOW_STORES
+    from pricer.stores import STORES
 
     for s in STORES:
         games = "+".join(g for g, c in (("MTG", s.mtg), ("FaB", s.fab)) if c)

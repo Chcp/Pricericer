@@ -2,7 +2,6 @@
 
 from pricer import cli
 from pricer.salepost import sale_post
-
 from tests.test_cardlist import cards, offer, price, sku  # noqa: F401 - cards is a fixture
 
 

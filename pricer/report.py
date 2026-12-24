@@ -43,7 +43,8 @@ def site_summary(con: sqlite3.Connection) -> list[dict]:
 def methods(con: sqlite3.Connection) -> list[sqlite3.Row]:
     return con.execute(
         """SELECT l.site_id, l.game,
-                  CASE WHEN m.method LIKE '%:first-of-%' THEN substr(m.method, 1, instr(m.method, ':') - 1) || ' (same-frame alt art)'
+                  CASE WHEN m.method LIKE '%:first-of-%'
+                       THEN substr(m.method, 1, instr(m.method, ':') - 1) || ' (same-frame alt art)'
                        ELSE COALESCE(m.method, '(none)') END AS method,
                   m.status, COUNT(*) AS n
            FROM listing l LEFT JOIN listing_match m ON m.listing_id = l.listing_id
@@ -54,7 +55,8 @@ def methods(con: sqlite3.Connection) -> list[sqlite3.Row]:
 def overlap(con: sqlite3.Connection) -> list[dict]:
     """How many SKUs each two imported sites share. The scraped stores are left out: that would be 700 pairs."""
     out = []
-    sites = con.execute("SELECT DISTINCT site_id, game FROM listing WHERE site_key NOT LIKE 'shopify:%' AND site_key NOT LIKE 'web:%'").fetchall()
+    sites = con.execute("""SELECT DISTINCT site_id, game FROM listing
+                           WHERE site_key NOT LIKE 'shopify:%' AND site_key NOT LIKE 'web:%'""").fetchall()
     by_game: dict[str, list[str]] = {}
     for r in sites:
         by_game.setdefault(r["game"], []).append(r["site_id"])

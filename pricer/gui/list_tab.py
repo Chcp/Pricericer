@@ -163,7 +163,8 @@ class ListTab(ttk.Frame):
         t.delete(*t.get_children())
         for n, x in enumerate(lines):
             k, a, b = x.shown, x.ask, x.bid
-            ask = f"{a.price:,.2f}" + ("" if a.condition == "NM" else f"  {CONDITION_LABEL.get(a.condition, a.condition)}") if a else ""
+            worn = "" if not a or a.condition == "NM" else f"  {CONDITION_LABEL.get(a.condition, a.condition)}"
+            ask = f"{a.price:,.2f}{worn}" if a else ""
             tags = ["odd"] if n % 2 else []
             tags += [] if x.skus else ["ask"]
             t.insert("", "end", tags=tags, values=(

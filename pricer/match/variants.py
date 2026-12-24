@@ -9,8 +9,8 @@ The matcher compares the two sets.
 from __future__ import annotations
 
 import re
-from urllib.parse import unquote
 from dataclasses import dataclass, field
+from urllib.parse import unquote
 
 # Tags that describe the card frame/treatment. Mismatches on these mean a different printing.
 FRAME_TAGS = {
@@ -185,10 +185,6 @@ def normalize_collector_number(num: str | None) -> str | None:
     n = unquote(num.strip()).lower()                    # MTG Mate, read from its links: "2%E2%98%85" is 2★
     m = re.match(r"^0*(\d.*)$", n)
     return m.group(1) if m else n
-
-
-def strong_tags(tags: set[str]) -> set[str]:
-    return {t for t in tags if t in FRAME_TAGS or t in FOIL_TAGS}
 
 
 _ETCHED_PREFIX = re.compile(r"^(?:etched foil|foil etched)\s+", re.I)

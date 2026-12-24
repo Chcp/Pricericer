@@ -10,8 +10,7 @@ from pricer.fx import latest_rate
 from pricer.gui import theme as th
 from pricer.gui.common import APP_TITLE
 from pricer.gui.widgets import make_tree, wrapping
-from pricer.search import (aud_rates, best_bid_sites, condition_label, in_aud, lowest_ask_sites, ordered_sites, search,
-                           site_label)
+from pricer.search import aud_rates, best_bid_sites, condition_label, in_aud, lowest_ask_sites, ordered_sites, search, site_label
 
 SIDES = (("sell", "Sell"), ("buy_cash", "Buy cash"), ("buy_credit", "Buy credit"))
 GAMES = {"MTG": "mtg", "FaB": "fab"}

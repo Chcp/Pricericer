@@ -20,28 +20,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from pricer.cardlist import Line, _count
-from pricer.match.variants import FOIL_TAGS
+from pricer.labels import EDITIONS, FINISHES, PITCH_COLOURS, TREATMENTS, treatments
 
 FACEBOOK_LIMIT = 63_206             # characters in one post
 
 GAMES = {"mtg": "MAGIC: THE GATHERING", "fab": "FLESH AND BLOOD"}
-# Foils first, as buyers look for them first.
-FINISHES = {"foil": "Foil", "etched": "Etched foil", "cold": "Cold foil", "gold_cold": "Gold cold foil",
-            "rainbow": "Rainbow foil", "nonfoil": "Non-foil", "standard": "Non-foil"}
-EDITIONS = {"alpha": "Alpha", "first": "1st Edition", "unlimited": "Unlimited"}
-COLOURS = {"1": "red", "2": "yellow", "3": "blue"}
-TREATMENTS = {
-    "serialized": "Serialized", "borderless": "Borderless", "showcase": "Showcase", "extendedart": "Extended art",
-    "fullart": "Full art", "retro": "Retro frame", "japanese": "Japanese", "phyrexian": "Phyrexian", "poster": "Poster",
-    "concept": "Concept", "textless": "Textless", "etched_frame": "Etched frame",
-    "marvel": "Marvel", "alt_art": "Alternate art", "alt_border": "Alternate border", "alt_text": "Alternate text",
-    "stepandcompleat": "Step-and-compleat foil", "oilslick": "Oil slick foil", "neonink": "Neon ink",
-    "doublerainbow": "Double rainbow foil", "invisibleink": "Invisible ink", "chocobotrackfoil": "Chocobo track foil",
-    "firstplacefoil": "First place foil",
-}
-TREATMENTS |= {t: f"{t.removesuffix('foil').capitalize()} foil" for t in sorted(FOIL_TAGS) if t not in TREATMENTS}
-
-
 @dataclass
 class SalePost:
     text: str
@@ -119,7 +102,7 @@ def _entry(x: Line) -> _Entry:
     ask = None if x.foil_ask else x.ask
     finish = common("finish") or (ask.sku["finish"] if ask else x.skus[0]["finish"])
     name = x.skus[0]["name"]
-    colour = COLOURS.get(common("pitch") or "")
+    colour = PITCH_COLOURS.get(common("pitch") or "")
     if game == "fab" and colour:
         name += f" ({colour})"
     number = common("collector_number")
@@ -128,19 +111,12 @@ def _entry(x: Line) -> _Entry:
                                      f"#{number}" if number and common("set_code") else "") if p)
     else:
         where = " ".join(p for p in (number, EDITIONS.get(common("edition") or "")) if p)
-    return _Entry(game, finish, _treatment(x, game, finish), f"{name} - {where}" if where else name,
+    return _Entry(game, finish, _treatment(x, finish), f"{name} - {where}" if where else name,
                   ask.price if ask else None, x.item.qty)
 
 
-def _treatment(x: Line, game: str, finish: str) -> str:
-    tags = set.intersection(*(set(r["variant_tags"].split()) for r in x.skus))
-    if "marvel" in tags:                                # its art always is full or alternate
-        tags = {"marvel"}
-    if finish == "nonfoil":                             # the catalogue marks both finishes of a surge foil printing
-        tags -= FOIL_TAGS
-    if finish == "etched":
-        tags -= {"etched_frame"}
-    return ", ".join(label for tag, label in TREATMENTS.items() if tag in tags)
+def _treatment(x: Line, finish: str) -> str:
+    return treatments(set.intersection(*(set(r["variant_tags"].split()) for r in x.skus)), finish)
 
 
 def _notes(lines: list[Line], known: list[Line], unpriced: int, text: str) -> list[str]:

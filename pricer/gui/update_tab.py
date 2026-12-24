@@ -38,7 +38,8 @@ class UpdateTab(ttk.Frame):
                        "with any _part2, _part3 ... files beside them. Blank feeds are skipped.") \
             .grid(row=len(SOURCES), column=0, columnspan=4, sticky="w", pady=(8, 0))
 
-        shops = panel(self, f"Store sale prices  /  {len(STORES) + len(SLOW_STORES)} Australian stores + US market prices for FaB",
+        count = len(STORES) + len(SLOW_STORES)
+        shops = panel(self, f"Store sale prices  /  {count} Australian stores + US market prices for FaB",
                       fill="x", pady=(12, 0))
         stores_btn = ttk.Button(shops, text="\u21bb  UPDATE STORE PRICES", style="Accent.TButton",
                                 command=lambda: app.run_job("stores"))

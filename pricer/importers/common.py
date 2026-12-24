@@ -11,7 +11,6 @@ from pathlib import Path
 from pricer import db
 from pricer.util import now_iso
 
-
 # Best first. ANY = the store sells the card without stating a condition.
 CONDITION_ORDER = ("NM", "LP", "MP", "HP", "DMG", "ANY")
 
@@ -173,6 +172,15 @@ class ImportWriter:
             (listing_id, p.side, p.condition, p.language, p.price, self.currency, p.qty, self.ts, self.ts, self.run_id),
         )
         return "changed" if last else "new"
+
+    def mark_sold(self, offers: list) -> None:
+        """Record sale offers as out of stock (qty 0) at their last price."""
+        self.con.executemany(
+            """INSERT INTO observation (listing_id, side, condition, language, price, currency, qty, first_seen,
+                   last_seen, run_id) VALUES (?, 'sell', ?, ?, ?, ?, 0, ?, ?, ?)""",
+            [(o["listing_id"], o["condition"], o["language"], o["price"], o["currency"], self.ts, self.ts, self.run_id)
+             for o in offers],
+        )
 
     def finish(self, status: str = "ok") -> dict:
         db.finish_run(self.con, self.run_id, status=status, **self.counts)

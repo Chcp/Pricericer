@@ -7,7 +7,6 @@ import sqlite3
 from pricer.importers.common import CONDITION_ORDER
 from pricer.util import norm_name
 
-
 CONDITION_LABEL = {"ANY": "ungraded"}
 
 
@@ -69,8 +68,8 @@ def offer_rows(con: sqlite3.Connection, sku_ids: list[str]) -> dict[str, list[sq
     for i in range(0, len(sku_ids), 500):  # SQLite limits the number of parameters
         part = sku_ids[i:i + 500]
         for r in con.execute(
-            f"""SELECT m.sku_id, l.site_id, s.name AS site_name, s.is_market_anchor, l.site_key, l.url, o.side, o.condition, o.price, o.qty,
-                       o.currency, o.last_seen
+            f"""SELECT m.sku_id, l.site_id, s.name AS site_name, s.is_market_anchor, l.site_key, l.url,
+                       o.side, o.condition, o.price, o.qty, o.currency, o.last_seen
                 FROM listing_match m JOIN listing l ON l.listing_id = m.listing_id JOIN site s ON s.site_id = l.site_id
                 JOIN observation o ON o.listing_id = l.listing_id
                 WHERE m.sku_id IN ({",".join("?" * len(part))}) AND +m.status = 'matched'
@@ -182,7 +181,12 @@ def format_results(results: list[dict], rates: dict[str, float] | None = None) -
             for side in ("sell", "buy_cash", "buy_credit"):
                 if side in sides:
                     price, qty, cur = sides[side]
-                    q = "" if qty is None else (f" (stock {qty})" if side == "sell" else f" (buys {qty})" if qty else " (not buying)")
+                    if qty is None:
+                        q = ""
+                    elif side == "sell":
+                        q = f" (stock {qty})"
+                    else:
+                        q = f" (buys {qty})" if qty else " (not buying)"
                     shown = "-" if price is None else f"{cur} {price:.2f}"
                     if cur != "AUD" and price is not None:
                         shown = in_aud(sides[side], rates or {})

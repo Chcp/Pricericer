@@ -253,7 +253,7 @@ def test_card_list_screen(app, tmp_path, monkeypatch, fab_files):
 def test_opening_size(screen, dpi, need, size):
     w, h, x, y = gui_app.opening_place(*screen, dpi, need)
     assert (w, h) == size
-    assert 0 <= x and x + w <= screen[0] and 0 <= y and y + h <= screen[1]
+    assert x >= 0 and x + w <= screen[0] and y >= 0 and y + h <= screen[1]
 
 
 def test_sizes_follow_the_display_scaling(app):
@@ -428,7 +428,7 @@ def _centre(w):
 
 def _on_screen(w):
     x, y = w.winfo_rootx(), w.winfo_rooty()
-    return 0 <= x and x + w.winfo_width() <= w.winfo_screenwidth() and 0 <= y and y + w.winfo_height() <= w.winfo_screenheight()
+    return x >= 0 and x + w.winfo_width() <= w.winfo_screenwidth() and y >= 0 and y + w.winfo_height() <= w.winfo_screenheight()
 
 
 def test_dialogs_open_over_pricer_and_stay_on_the_screen(app):

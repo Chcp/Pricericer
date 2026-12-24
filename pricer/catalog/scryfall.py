@@ -8,8 +8,8 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
 
 from pricer import db
 from pricer.util import data_dir, download, fetch_json, front_face, norm_name, now_iso

@@ -1,5 +1,6 @@
 """Multiverse ID matching, MTG Mate buy quantities, zero-copy bids, split exports and the in-app database."""
 
+import json
 import sqlite3
 
 import pytest
@@ -10,8 +11,6 @@ from pricer.importers import gameology, mtgmate
 from pricer.importers.common import export_parts
 from pricer.match.engine import match_listings
 from tests.conftest import card
-
-import json
 
 REAL_HEADER = "Set,Set code,Card,Finish,Rarity,Cash (AUD),Store credit (AUD),MTG Mate qty,Set release date\n"
 GL_HEADER = ("Set,Set code,Card,Variant,Collector #,Finish,Rarity,Cash (AUD),Store credit (AUD),On hot list,"

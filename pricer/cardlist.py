@@ -21,6 +21,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field, replace
 
+from pricer.labels import PITCH_COLOURS
 from pricer.match.fab import CARD_ID, STRONG as FAB_TAGS, clean_name, parse_text
 from pricer.match.variants import FOIL_TAGS, FRAME_TAGS, normalize_collector_number, phrase_tags
 from pricer.search import CONDITION_LABEL, apply_offers, empty_offers, is_live_bid, offer_rows
@@ -353,7 +354,8 @@ def _narrow(rows, item: Item, sets: set[str], given_set: bool) -> tuple[list[sql
     elif not in_set:
         rows = _real_cards(rows)
     if rows[0]["game"] == "fab":
-        edition = {"first": "first", "1st": "first"}.get(item.edition.lower()) or parse_text(item.edition, item.variant)["edition"]
+        given = {"first": "first", "1st": "first"}.get(item.edition.lower())
+        edition = given or parse_text(item.edition, item.variant)["edition"]
         if edition:
             rows = ([r for r in rows if r["edition"] == edition]
                     or [r for r in rows if edition == "first" and r["edition"] == "alpha"] or rows)
@@ -449,7 +451,10 @@ class Line:
     @property
     def shown(self) -> sqlite3.Row | None:
         """The printing to show for the line: its own, else the one that is cheapest."""
-        return self.skus[0] if self.exact and not self.foil_ask else self.ask.sku if self.ask else self.bid.sku if self.bid else None
+        if self.exact and not self.foil_ask:
+            return self.skus[0]
+        priced = self.ask or self.bid
+        return priced.sku if priced else None
 
     @property
     def foil_ask(self) -> bool:
@@ -649,7 +654,7 @@ def _full_name(x: Line) -> str:
     if not x.skus:
         return x.item.name or x.item.raw
     k, cards = x.skus[0], {r["oracle_id"] for r in x.skus}
-    colour = {"1": "red", "2": "yellow", "3": "blue"}.get(k["pitch"] or "")
+    colour = PITCH_COLOURS.get(k["pitch"] or "")
     return f"{k['name']} ({colour})" if k["game"] == "fab" and colour and len(cards) == 1 else k["name"]
 
 

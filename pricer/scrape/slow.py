@@ -14,9 +14,9 @@ import re
 import sqlite3
 import threading
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from typing import Callable, Iterable
 from urllib.parse import quote, unquote
 
 from pricer import db
@@ -329,9 +329,5 @@ def _retire_set(con: sqlite3.Connection, writer: ImportWriter, key: str, seen: s
     if len(rows) > 20 and not seen:                              # a whole set at once: more likely an empty answer
         res.problems.append(f"set {key} came back empty, so its {len(rows):,} cards were not marked as sold")
         return 0
-    con.executemany(
-        """INSERT INTO observation (listing_id, side, condition, language, price, currency, qty, first_seen, last_seen,
-               run_id) VALUES (?, 'sell', ?, ?, ?, ?, 0, ?, ?, ?)""",
-        [(r["listing_id"], r["condition"], r["language"], r["price"], r["currency"], writer.ts, writer.ts, writer.run_id)
-         for r in rows])
+    writer.mark_sold(rows)
     return len(rows)

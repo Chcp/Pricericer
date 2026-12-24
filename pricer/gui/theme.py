@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import sys
 import tkinter as tk
-from tkinter import font as tkfont
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 
 # Palette: layered near-blacks, one cool accent, market green / red for bids and asks.
 BG = "#0A0D12"        # window
@@ -63,11 +62,6 @@ def set_scale(root: tk.Misc, f: dict[str, tkfont.Font], scale: float) -> float:
 def apply(root: tk.Tk) -> dict[str, tkfont.Font]:
     f = fonts(root)
     root.configure(bg=BG)
-    root.option_add("*TCombobox*Listbox.background", PANEL_2)
-    root.option_add("*TCombobox*Listbox.foreground", TEXT)
-    root.option_add("*TCombobox*Listbox.selectBackground", ACCENT_DIM)
-    root.option_add("*TCombobox*Listbox.selectForeground", ACCENT)
-    root.option_add("*TCombobox*Listbox.font", f["ui"])
 
     s = ttk.Style(root)
     s.theme_use("clam")
@@ -113,7 +107,6 @@ def apply(root: tk.Tk) -> dict[str, tkfont.Font]:
                 lightcolor=ACCENT, darkcolor=ACCENT, font=f["ui_b"])
     s.map("Accent.TButton", background=[("disabled", ACCENT_DIM), ("pressed", "#1FB3A3"), ("active", "#4FE6D5")],
           foreground=[("disabled", "#3E6E69")])
-    s.configure("Up.TButton", foreground=UP)
     s.configure("Down.TButton", foreground=DOWN)
     s.configure("Ghost.TButton", background=BG, lightcolor=BG, darkcolor=BG, foreground=MUTED, padding=(10, 6))
     s.map("Ghost.TButton", background=[("active", PANEL_2)], foreground=[("active", TEXT)])
@@ -122,10 +115,6 @@ def apply(root: tk.Tk) -> dict[str, tkfont.Font]:
                 darkcolor=PANEL_2, padding=(8, 6), insertcolor=ACCENT)
     s.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)])
     s.configure("Command.TEntry", padding=(10, 9), font=f["mono"])
-    s.configure("TCombobox", fieldbackground=PANEL_2, background=RAISED, foreground=TEXT, arrowcolor=MUTED,
-                bordercolor=LINE, lightcolor=PANEL_2, darkcolor=PANEL_2, padding=(8, 6))
-    s.map("TCombobox", fieldbackground=[("readonly", PANEL_2)], foreground=[("readonly", TEXT)],
-          bordercolor=[("focus", ACCENT)], arrowcolor=[("active", ACCENT)])
 
     # Tabs: flat, uppercase, active tab lit in the accent.
     s.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(0, 0, 0, 0))

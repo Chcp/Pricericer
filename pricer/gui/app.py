@@ -13,10 +13,8 @@ import traceback
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from pricer import __version__ as VERSION
-from pricer import db, schedule
-from pricer.gui import jobs
-from pricer.gui import theme as th
+from pricer import __version__ as VERSION, db, schedule
+from pricer.gui import jobs, theme as th
 from pricer.gui.common import APP_TITLE, load_settings, open_path, save_settings, workspace
 from pricer.gui.list_tab import ListTab
 from pricer.gui.queries import db_counts
@@ -72,7 +70,6 @@ class PricerApp(tk.Tk):
         th.dark_title_bar(self)
         if self.settings.get("show_scale_bar"):
             self.toggle_scale_bar(True)
-        self._upgrade_notice()
         self.after(100, self._drain_queue)
         self._tick()
 
@@ -86,16 +83,6 @@ class PricerApp(tk.Tk):
                                    self.header.winfo_reqwidth())
         self.geometry(f"{w}x{h}+{x}+{y}")
         self.minsize(min(w, self.px(1000)), min(h, self.px(620)))
-
-    def _upgrade_notice(self) -> None:
-        """After an upgrade from 0.1: say what one Full refresh will put right."""
-        con = self.read_con()
-        old_mtg = con.execute("SELECT EXISTS (SELECT 1 FROM printing WHERE game = 'mtg') AND NOT EXISTS "
-                              "(SELECT 1 FROM printing WHERE multiverse_ids IS NOT NULL)").fetchone()[0]
-        con.close()
-        if old_mtg:
-            self.search_tab.info.set("Run DATA FEED > FULL REFRESH once: it adds Multiverse IDs and MTG Mate's buy "
-                                     "quantities.")
 
     def read_con(self) -> sqlite3.Connection:
         """Connection for GUI reads and review saves: no schema writes, so it never blocks on a running job."""
@@ -245,17 +232,16 @@ class PricerApp(tk.Tk):
         if missing:
             messagebox.showerror(APP_TITLE, "File not found:\n" + "\n".join(missing), parent=self)
             return
-        if kind in ("refresh", "import") and not any(files.values()):
-            if not messagebox.askyesno(APP_TITLE, "No store CSVs chosen. Continue anyway?", parent=self):
-                return
+        if (kind in ("refresh", "import") and not any(files.values())
+                and not messagebox.askyesno(APP_TITLE, "No store CSVs chosen. Continue anyway?", parent=self)):
+            return
         download = set()
         if kind == "import":
             empty = self._empty_catalogues()
             if empty:
                 names = " and ".join({"mtg": "MTG", "fab": "FaB"}[g] for g in empty)
-                if not messagebox.askyesno(APP_TITLE, f"The {names} card catalogue is missing, or was "
-                                           "downloaded before Multiverse IDs were added.\n\nDownload it now as part of this run?",
-                                           parent=self):
+                if not messagebox.askyesno(APP_TITLE, f"The {names} card catalogue is missing.\n\n"
+                                                      "Download it now as part of this run?", parent=self):
                     return
                 download = set(empty)
         self._set_busy(True)
@@ -265,8 +251,7 @@ class PricerApp(tk.Tk):
     def _empty_catalogues(self) -> list[str]:
         try:
             con = self.read_con()
-            have = {r[0] for r in con.execute("SELECT DISTINCT game FROM printing WHERE game = 'fab' "
-                                              "OR multiverse_ids IS NOT NULL")}  # MTG needs its Multiverse IDs
+            have = {r[0] for r in con.execute("SELECT DISTINCT game FROM printing")}
             con.close()
         except sqlite3.Error:
             return []

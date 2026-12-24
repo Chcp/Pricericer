@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 from pricer import db
 from pricer.importers.common import ImportWriter, Price, RawListing
@@ -48,7 +48,8 @@ class ReferenceResult(Result):
             return f"{head} already up to date"
         if not self.listings:
             return f"{head} NOT READ: {'; '.join(self.problems) or 'no prices found'}"
-        text = f"{head} {self.listings:>7,} market prices in USD  ({self.new:,} new, {self.changed:,} changed, {self.retired:,} gone)"
+        counts = f"{self.new:,} new, {self.changed:,} changed, {self.retired:,} gone"
+        text = f"{head} {self.listings:>7,} market prices in USD  ({counts})"
         return text + (f"  PARTIAL: {'; '.join(self.problems)}" if self.problems else "")
 
 

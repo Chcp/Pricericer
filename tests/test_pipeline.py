@@ -1,9 +1,9 @@
 import csv
 
+from pricer import report
 from pricer.catalog import fabcube, scryfall
 from pricer.importers import gameology, goodgames_fab, mtgmate
 from pricer.match.engine import apply_review, match_listings
-from pricer import report
 
 MTGMATE_HEADER = ["Set", "Set code", "Card", "Finish", "Rarity", "Cash (AUD)", "Store credit (AUD)",
                   "# they'll buy at this price", "Set release date"]
