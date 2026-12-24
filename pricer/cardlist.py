@@ -230,6 +230,7 @@ def _product(r: sqlite3.Row) -> tuple:
 class Found:
     skus: list[sqlite3.Row]                                 # every SKU the line can mean
     notes: list[str] = field(default_factory=list)          # what about the line could not be followed
+    foils: list[sqlite3.Row] = field(default_factory=list)  # for a name with no printing or mark: the same card in foil
 
     @property
     def exact(self) -> bool:
@@ -250,7 +251,9 @@ def resolve(con: sqlite3.Connection, item: Item, any_printing: bool = False, gam
         finish = item.finish
         if item.sku:
             finish = "plain" if first["finish"] in FINISH_SETS["plain"] else first["finish"]
-        found = Found(*_with_finish(_real_cards(same), finish))
+        same = _real_cards(same)
+        found = Found(*_with_finish(same, finish))
+        found.foils = _foils(same, found.skus, finish)
     return found
 
 
@@ -279,15 +282,17 @@ def _resolve(con, item: Item, games) -> Found:
             if info["pitch"]:
                 rows = [r for r in rows if r["pitch"] == info["pitch"]] or rows
         rows, notes = _narrow(rows, want, sets[game], given_set=bool(item.set) and not set_in_name)
+        every_finish = rows
         rows, more = _with_finish(rows, want.finish)
         notes += more
+        foils = [] if item.set and not set_in_name or item.number else _foils(every_finish, rows, want.finish)
         if len({r["oracle_id"] for r in rows}) > 1:
             notes.append("red, yellow or blue is not stated" if game == "fab" else "several cards have this name")
         elif not item.game and not item.number and not sets[game] and not _COLOUR.search(item.name):
             other = "fab" if game == "mtg" else "mtg"
             if con.execute("SELECT 1 FROM printing WHERE game = ? AND name_norm = ?", (other, rows[0]["name_norm"])).fetchone():
                 notes.append(f"read as {_GAME_NAME[game]}; {_GAME_NAME[other]} has a card with this name too")
-        return Found(rows, notes)
+        return Found(rows, notes, foils)
     return Found([], ["not recognised"])
 
 
@@ -387,6 +392,11 @@ def _with_finish(rows, finish: str) -> tuple[list[sqlite3.Row], list[str]]:
     return rows, [] if finish == "plain" else [f"no {finish.replace('_', ' ')} found, so {' or '.join(have)}"]
 
 
+def _foils(rows, plain, finish: str) -> list[sqlite3.Row]:
+    chosen = {r["sku_id"] for r in plain}
+    return [r for r in rows if r["sku_id"] not in chosen] if finish == "plain" else []
+
+
 # --------------------------------------------------------------------------- prices
 
 
@@ -438,7 +448,12 @@ class Line:
     @property
     def shown(self) -> sqlite3.Row | None:
         """The printing to show for the line: its own, else the one that is cheapest."""
-        return self.skus[0] if self.exact else self.ask.sku if self.ask else self.bid.sku if self.bid else None
+        return self.skus[0] if self.exact and not self.foil_ask else self.ask.sku if self.ask else self.bid.sku if self.bid else None
+
+    @property
+    def foil_ask(self) -> bool:
+        """Nobody has the plain card for sale, so the sale price is for a foil."""
+        return bool(self.ask) and self.ask.sku["sku_id"] not in {r["sku_id"] for r in self.skus}
 
     @property
     def name(self) -> str:
@@ -447,7 +462,8 @@ class Line:
     @property
     def bid_share(self) -> float | None:
         """The best bid as a share of the lowest sale price, for the same printing."""
-        return self.bid.price / self.ask.price if self.exact and self.ask and self.bid and self.ask.price else None
+        return self.bid.price / self.ask.price if (
+            self.exact and self.ask and self.bid and not self.foil_ask) else None
 
     def notes(self) -> str:
         out = list(self.found.notes)
@@ -456,6 +472,8 @@ class Line:
                 out.append(f"any of {self.found.products} printings")
             if self.bid:
                 out.append(f"bid is for {self.bid.printing} {self.bid.sku['finish']}")
+        if self.foil_ask:
+            out.append(f"only foil is for sale: {self.ask.printing} {self.ask.sku['finish'].replace('_', ' ')}")
         if self.ask and len(self.buy) > 1:
             out.append("buy " + ", ".join(f"{n} at {o.store} {o.price:,.2f}" for o, n in self.buy))
         short = self.item.qty - sum(n for _o, n in self.buy)
@@ -475,7 +493,7 @@ def price_list(con: sqlite3.Connection, cards: CardList, any_printing: bool = Fa
     on, so two lines for one card do not both take a store's last copy.
     """
     lines = [Line(item, resolve(con, item, any_printing, cards.games)) for item in cards.items]
-    skus = {r["sku_id"]: r for line in lines for r in line.skus}
+    skus = {r["sku_id"]: r for line in lines for r in line.skus + line.found.foils}
     anchors = {r[0] for r in con.execute("SELECT site_id FROM site WHERE is_market_anchor = 1")}
     asks: dict[str, list[Offer]] = {}
     bids: dict[str, list[Offer]] = {}
@@ -499,12 +517,16 @@ def price_list(con: sqlite3.Connection, cards: CardList, any_printing: bool = Fa
     left: dict[int, int] = {}
     for line in lines:
         ids = [r["sku_id"] for r in line.skus]
-        line.asks = sorted((o for i in ids for o in asks.get(i, [])), key=lambda o: (o.condition != "NM", o.price, o.store))
+        line.asks = _cheapest_first(asks, ids) or _cheapest_first(asks, [r["sku_id"] for r in line.found.foils])
         line.bids = sorted((o for i in ids for o in bids.get(i, [])), key=lambda o: (-o.price, o.store))
         line.buy = _fill(line.asks, line.item.qty, left)
         if line.exact:
             line.sell = _fill(line.bids, line.item.qty, left)
     return lines
+
+
+def _cheapest_first(asks: dict[str, list[Offer]], ids: list[str]) -> list[Offer]:
+    return sorted((o for i in ids for o in asks.get(i, [])), key=lambda o: (o.condition != "NM", o.price, o.store))
 
 
 def _fill(offers: list[Offer], qty: int, left: dict[int, int]) -> list[tuple[Offer, int]]:

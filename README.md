@@ -69,6 +69,7 @@ The saved CSV is itself a Pricer list: paste it back later to price the same car
 
 - A line that names no printing is priced as the cheapest one. Its bid is shown with a `?` and left out of the total,
   because it depends on which printing you have. **Any printing** does this for the whole list.
+- A name without a foil mark means the plain card. If nobody has one for sale, the cheapest foil is shown and the note says so.
 - A card with no near mint copy for sale shows its cheapest played or ungraded one, marked as such.
 - Quantities follow the stock and buy limits stores publish. Most publish neither, and are taken to have enough.
 - Bids are cash. The CSV also has the same store's credit price.

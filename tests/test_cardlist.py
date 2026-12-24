@@ -258,6 +258,20 @@ def test_played_copies_only_when_there_is_no_near_mint_one(cards):
     assert (line.ask.price, line.ask.condition) == (3.0, "ANY")
 
 
+def test_a_card_sold_only_in_foil_is_for_sale(cards):
+    """Crown of Providence, 24 Dec: three stores had it in cold foil and the list said not for sale."""
+    offer(cards, "fab:p3b", "ronin", "sell", 9.0)
+    offer(cards, "fab:p3a", "mtgmate", "buy_cash", 1.0)
+    line = price(cards, "1 Truce (blue)")[0]
+    assert (line.ask.price, line.shown["finish"], line.notes()) == (9.0, "rainbow", "only foil is for sale: ROS219 rainbow")
+    assert line.bid.price == 1.0 and line.bid_share is None                              # the bid is for the plain card
+    assert price(cards, "1 Truce (blue) (ROS219)", any_printing=True)[0].ask.price == 9.0
+    assert price(cards, "1 Truce (blue) (ROS219)")[0].ask is None                         # this one names its printing
+    assert cardlist.summarise([line]).not_for_sale == []
+    offer(cards, "fab:p3a", "guf", "sell", 20.0)
+    assert price(cards, "1 Truce (blue)")[0].ask.price == 20.0                            # the plain card, once there is one
+
+
 # ---------------------------------------------------------------- output
 
 
