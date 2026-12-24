@@ -150,10 +150,12 @@ class ColumnSizer:
         if spare >= 0:
             self._set({c: self.defaults[c] + spare * self.defaults[c] // base for c in self.flex})
             return
-        for c in reversed(self.flex):                   # too narrow: the columns at the end give way first
-            give = min(-spare, self.defaults[c] - self.defaults[c] * 3 // 5)
-            self.t.column(c, width=self.defaults[c] - give)
+        widths = {c: self.defaults[c] for c in self.flex}
+        for c in reversed([c for c in self.flex if c != "#0"]):    # too narrow: the last columns give way first,
+            give = min(-spare, self.defaults[c] - self.defaults[c] * 3 // 5)      # the names of a tree never
+            widths[c] -= give
             spare += give
+        self._set(widths)
 
     def _squeezed(self, room: int) -> dict[str, int]:
         """The user's widths, narrowed as far as the window needs: the flex columns first, then the others."""

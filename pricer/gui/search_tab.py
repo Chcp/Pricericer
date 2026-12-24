@@ -31,7 +31,7 @@ MOST = 200                   # printings shown for one search
 OPEN_UP_TO = 10              # with more printings than this, each starts as one line
 
 COLUMNS = (  # id, heading, width at 100%, numbers
-    ("set", "Set", 50, False), ("num", "#", 70, True), ("finish", "Finish", 130, False), ("variant", "Variant", 150, False),
+    ("set", "Set", 50, False), ("num", "#", 70, True), ("finish", "Finish", 135, False), ("variant", "Variant", 150, False),
     ("sell", "Sell", 85, True), ("sell_at", "Store / stock", 160, False), ("buy_cash", "Buy cash", 85, True),
     ("buy_credit", "Buy credit", 90, True), ("bid_at", "Best bid at", 100, False), ("share", "Bid / sale", 75, True),
 )

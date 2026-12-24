@@ -17,7 +17,7 @@ from pricer.report import review_rows
 MOST_ROWS = 5000
 COLUMNS = (  # id, heading, width at 100%, numbers
     ("site", "Store", 120, False), ("title", "Listing", 240, False), ("set", "Set", 60, False),
-    ("variant", "Variant", 110, False), ("num", "#", 60, True), ("finish", "Finish", 115, False),
+    ("variant", "Variant", 110, False), ("num", "#", 60, True), ("finish", "Finish", 120, False),
     ("status", "Status", 90, False), ("conf", "Confidence", 95, True), ("suggestion", "Suggested printing", 260, False),
     ("reason", "Reason", 200, False),
 )

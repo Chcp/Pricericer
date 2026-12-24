@@ -35,7 +35,7 @@ NO_LIST = "Every price is per card, in AUD."
 
 COLUMNS = (  # id, heading, width at 100%, numbers
     ("qty", "Qty", 45, True), ("card", "Card", 230, False), ("set", "Set", 55, False), ("num", "#", 80, True),
-    ("finish", "Finish", 130, False), ("ask", "Lowest sale", 105, True), ("ask_store", "Store", 140, False),
+    ("finish", "Finish", 135, False), ("ask", "Lowest sale", 105, True), ("ask_store", "Store", 140, False),
     ("bid", "Best bid (cash)", 120, True), ("bid_store", "Store", 100, False), ("share", "Bid / sale", 75, True),
     ("note", "Note", 170, False),
 )

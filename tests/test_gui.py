@@ -127,9 +127,10 @@ def _drag(app, tree, col, dx):
     app.update()
     cols = _shown(tree)
     total = sum(tree.column(c, "width") for c in cols)
-    tree.xview_moveto(1 if col == cols[-1] else 0)  # on a small screen the last column needs scrolling to
+    edge = sum(tree.column(c, "width") for c in cols[:cols.index(col) + 1])
+    tree.xview_moveto(max(0, edge - tree.winfo_width() // 2) / total)      # on a small screen the edge needs scrolling to
     app.update()
-    x = sum(tree.column(c, "width") for c in cols[:cols.index(col) + 1]) - round(tree.xview()[0] * total) - 1
+    x = edge - round(tree.xview()[0] * total) - 1
     assert tree.identify_region(x, 12) == "separator"
     tree.event_generate("<Motion>", x=x, y=12)
     tree.event_generate("<ButtonPress-1>", x=x, y=12)
@@ -303,7 +304,7 @@ def test_nothing_important_is_cut_off_in_a_narrow_window(app):
 
 
 def test_a_wide_saved_column_does_not_hide_the_prices(app):
-    app.geometry("1280x800")
+    app.geometry(f"{app.px(1280)}x{app.px(800)}")
     app.nb.select(1)
     app.update()
     t, sizer = app.list_tab.tree, app.sizers["list"]
@@ -315,7 +316,7 @@ def test_a_wide_saved_column_does_not_hide_the_prices(app):
         app.settings["columns"] = {"list": dict(saved)}
         sizer._restore()
         sizer.fill()
-        assert sizer.widths()["card"] < 400                                     # narrowed to what the window has room for
+        assert sizer.widths()["card"] < app.px(400)                             # narrowed to what the window has room for
         assert sum(sizer.widths().values()) <= max(t.winfo_width(), sum(sizer.defaults.values()))
         app.settings["columns"] = {"list": {**sizer.defaults, "card": 900, "bid": 500}}
         sizer._restore()
@@ -330,20 +331,21 @@ def test_a_wide_saved_column_does_not_hide_the_prices(app):
         app.nb.select(0)
 
 
-def test_a_narrow_window_takes_room_from_the_last_column_first(app):
+@pytest.mark.parametrize("short_by", [50, 400])          # a little too narrow, and far too narrow
+def test_a_narrow_window_takes_room_from_the_variant_and_not_the_names(app, monkeypatch, short_by):
     """The card and store names matter more than the variant, which the line under the table shows in full."""
-    app.nb.select(0)
-    app.reset_columns()
-    app.geometry(f"{app.px(1200)}x{app.px(800)}")
-    app.update()
     sizer = app.sizers["results"]
-    if not app.search_tab.tree.winfo_viewable():
-        pytest.skip("window not mapped")
+    app.reset_columns()
+    # The width is handed to the table, so that the test does not depend on the size of the screen it runs on.
+    beyond = {"px": 400}
+    monkeypatch.setattr(sizer.t, "winfo_width", lambda: sum(sizer.defaults.values()) + app.px(beyond["px"]))
+    sizer.fill()                                                        # a wide window first: the names grow with it
+    assert sizer.widths()["#0"] > sizer.defaults["#0"]
+    beyond["px"] = -short_by
+    sizer.fill()
     widths = sizer.widths()
-    assert widths["#0"] >= sizer.defaults["#0"] - app.px(10)
+    assert widths["#0"] == sizer.defaults["#0"]
     assert widths["variant"] <= sizer.defaults["variant"] - app.px(40)
-    app.geometry("1280x800")
-    app.update()
 
 
 def test_a_release_without_a_press_saves_no_widths(app):
@@ -470,7 +472,9 @@ def _on_screen(w):
 def test_dialogs_open_over_pricer_and_stay_on_the_screen(app):
     for w in _windows(app, list_tab.SalePostWindow):
         w.destroy()
-    app.geometry("1200x760+300+200")
+    screen_w, screen_h = app.winfo_screenwidth(), app.winfo_screenheight()
+    width, height = min(1200, screen_w - 24), min(760, screen_h - 108)      # all of it on a screen of any size
+    app.geometry(f"{width}x{height}+{(screen_w - width) // 2}+{max(0, (screen_h - height) // 2 - 40)}")
     app.nb.select(1)
     app.update()
     if not app.winfo_viewable():
