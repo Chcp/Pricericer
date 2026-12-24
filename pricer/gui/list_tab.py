@@ -205,8 +205,8 @@ class ListTab(ttk.Frame):
                 b.store if b else "", "" if x.bid_share is None else f"{x.bid_share:.0%}", x.notes()))
             self.rows[row] = x
         came, self.source = f"{self.source}  \u00b7  " if self.source else "", ""
-        self.info.set(came + f"{len(lines):,} line{'' if len(lines) == 1 else 's'}  \u00b7  AUD per card  \u00b7  near mint unless "
-                      "marked  \u00b7  ? = the bid depends on which printing you have  \u00b7  double-click a card to see "
+        self.info.set(came + f"{len(lines):,} line{'' if len(lines) == 1 else 's'}  \u00b7  AUD per card  \u00b7  near mint "
+                      "unless marked  \u00b7  ? = the bid depends on which printing you have  \u00b7  double-click a card to see "
                       "every store" if lines else "No cards found in that text.")
 
     def _describe(self, _e=None) -> None:

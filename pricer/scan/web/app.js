@@ -234,8 +234,10 @@ export async function startAgain() {
 
 // ---- start ----
 
-/** Yesterday's cards with today's prices. */
-async function refresh() {
+/** The catalogue and prices, and yesterday's cards with today's prices. */
+export async function load() {
+  batch.info = await ask("load");
+  view.loaded(batch.info);
   const old = batch.cards.filter((c) => chosen(c) && c.made !== batch.info.made);
   if (!old.length) return;
   const now = await ask("again", { list: old.map(chosen) });
@@ -250,7 +252,7 @@ async function start() {
   const cams = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []) ?? [], live = cams.some((d) => d.kind === "videoinput"), phone = matchMedia("(pointer: coarse)").matches;
   const camera = live ? new Camera($("stage"), { ask, take: (cards, picture, ms) => take(newPhoto(picture), cards, ms), small, closed: () => view.show(batch.photos.at(-1) ?? null) }) : null;
   view.start({ phone, camera });
-  ready = ask("load").then((info) => { batch.info = info; view.loaded(info); return refresh(); });
+  ready = load();
   ready.catch((e) => view.failed(e.message));
 
   $("choose").onclick = () => $("files").click();

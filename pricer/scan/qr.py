@@ -46,8 +46,9 @@ def _times(a: int, b: int) -> int:
     return _EXP[_LOG[a] + _LOG[b]] if a and b else 0
 
 
-MASKS = (lambda y, x: (y + x) % 2, lambda y, x: y % 2, lambda y, x: x % 3, lambda y, x: (y + x) % 3, lambda y, x: (y // 2 + x // 3) % 2,
-         lambda y, x: y * x % 2 + y * x % 3, lambda y, x: (y * x % 2 + y * x % 3) % 2, lambda y, x: ((y + x) % 2 + y * x % 3) % 2)
+MASKS = (lambda y, x: (y + x) % 2, lambda y, x: y % 2, lambda y, x: x % 3, lambda y, x: (y + x) % 3,
+         lambda y, x: (y // 2 + x // 3) % 2, lambda y, x: y * x % 2 + y * x % 3,
+         lambda y, x: (y * x % 2 + y * x % 3) % 2, lambda y, x: ((y + x) % 2 + y * x % 3) % 2)
 
 
 def _draw(version: int, stream: str, mask: int) -> list[list[int]]:
@@ -68,7 +69,7 @@ def _draw(version: int, stream: str, mask: int) -> list[list[int]]:
     for i in range(8, n - 8):
         m[6][i] = m[i][6] = 1 - i % 2
     m[n - 8][8] = 1
-    form = 0b01 << 3 | mask                                                             # level L and the mask, with their own correction
+    form = 0b01 << 3 | mask                                        # level L and the mask, with their own correction
     rest = form << 10
     for i in range(4, -1, -1):
         rest ^= (0x537 << i) if rest >> (i + 10) & 1 else 0

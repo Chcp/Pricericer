@@ -91,7 +91,8 @@ def describe_picture(c: np.ndarray) -> np.ndarray:
     light = ((y - mean) / (np.sqrt(np.maximum(square - mean * mean, 0)) + 8)).clip(-2.5, 2.5)
     lum, red, blue = (a.reshape(8, 14, 10, 8).mean((1, 3)).ravel() for a in (y, c[0] - y, c[2] - y))
     red, blue = red / (lum + 24), blue / (lum + 24)
-    return np.concatenate([light.reshape(28, 4, 20, 4).mean((1, 3)).ravel(), *(((a - a.mean()) * 4).clip(-2.5, 2.5) for a in (red, blue))])
+    colours = (((a - a.mean()) * 4).clip(-2.5, 2.5) for a in (red, blue))
+    return np.concatenate([light.reshape(28, 4, 20, 4).mean((1, 3)).ravel(), *colours])
 
 
 # --------------------------------------------------------------------------- the small recognisers (web/nets.js)
@@ -102,42 +103,43 @@ class Nets:
 
     def __init__(self, data: bytes) -> None:
         self.head, columns = blob.load(data)
-        self.layers = {name: [self._layer(l, columns) for l in net["layers"]] for name, net in self.head["nets"].items()}
+        self.layers = {name: [self._layer(a, columns) for a in net["layers"]] for name, net in self.head["nets"].items()}
 
     @staticmethod
-    def _layer(l: dict, columns: dict) -> dict:
-        whole = np.frombuffer(columns[l["w"]], np.int8).reshape(l["o"], -1).astype(np.float32)
-        scale, bias = (np.frombuffer(columns[l[k]], np.float32) for k in ("k", "b"))
-        return {**l, "weights": whole * scale[:, None], "bias": bias[:, None]}
+    def _layer(layer: dict, columns: dict) -> dict:
+        whole = np.frombuffer(columns[layer["w"]], np.int8).reshape(layer["o"], -1).astype(np.float32)
+        scale, bias = (np.frombuffer(columns[layer[k]], np.float32) for k in ("k", "b"))
+        return {**layer, "weights": whole * scale[:, None], "bias": bias[:, None]}
 
     def run(self, name: str, x: np.ndarray) -> np.ndarray:
         """x: channels, rows, columns."""
         kept = x
-        for l in self.layers[name]:
-            if l.get("keep"):
+        for layer in self.layers[name]:
+            if layer.get("keep"):
                 kept = x
-            x = (l["weights"] @ x.reshape(-1, 1) + l["bias"])[..., None] if l["t"] == "fc" else self._window(l, x)
-            if l.get("a"):
+            x = (layer["weights"] @ x.reshape(-1, 1) + layer["bias"])[..., None] if layer["t"] == "fc" else self._window(layer, x)
+            if layer.get("a"):
                 np.maximum(x, 0, out=x)
-            if l.get("r"):
+            if layer.get("r"):
                 x += kept
         return x
 
     @staticmethod
-    def _window(l: dict, x: np.ndarray) -> np.ndarray:
-        (p, q), (sy, sx), (dy, dx), kh, kw = l["p"], l["s"], l["d"], l["h"], l["v"]
+    def _window(layer: dict, x: np.ndarray) -> np.ndarray:
+        (p, q), (sy, sx), (dy, dx), kh, kw = (layer[k] for k in "psdhv")
         if p or q:
             x = np.pad(x, ((0, 0), (p, p), (q, q)))
         c, high, wide = x.shape
         h, w = (high - (kh - 1) * dy - 1) // sy + 1, (wide - (kw - 1) * dx - 1) // sx + 1
-        places = [x[:, v * dy:v * dy + (h - 1) * sy + 1:sy, u * dx:u * dx + (w - 1) * sx + 1:sx] for v in range(kh) for u in range(kw)]
-        if l["g"]:                                              # every channel by itself
+        places = [x[:, v * dy:v * dy + (h - 1) * sy + 1:sy, u * dx:u * dx + (w - 1) * sx + 1:sx]
+                  for v in range(kh) for u in range(kw)]
+        if layer["g"]:                                              # every channel by itself
             out = np.zeros((c, h, w), np.float32)
             for i, a in enumerate(places):
-                out += a * l["weights"][:, i, None, None]
-            return out + l["bias"][:, None]
+                out += a * layer["weights"][:, i, None, None]
+            return out + layer["bias"][:, None]
         a = x if len(places) == 1 and (sy, sx) == (1, 1) else np.stack(places, 1)
-        return (l["weights"] @ a.reshape(-1, h * w) + l["bias"]).reshape(l["o"], h, w)
+        return (layer["weights"] @ a.reshape(-1, h * w) + layer["bias"]).reshape(layer["o"], h, w)
 
 
 # --------------------------------------------------------------------------- the catalogue (web/data.js)
@@ -169,8 +171,9 @@ class Catalogue:
     def describe(self, p: int) -> dict:
         s = self.head["sets"][self.set[p]]
         names = [f for i, f in enumerate(FINISHES) if self.finishes[p] >> i & 1]
-        return {"game": s["game"], "name": self.names[self.name[p]], "set": s["code"], "set_name": s["name"], "number": self.numbers[p],
-                "edition": self.head["editions"][self.edition[p]], "variant": self.head["variants"][self.variant[p]], "finishes": names,
+        return {"game": s["game"], "name": self.names[self.name[p]], "set": s["code"], "set_name": s["name"],
+                "number": self.numbers[p], "edition": self.head["editions"][self.edition[p]],
+                "variant": self.head["variants"][self.variant[p]], "finishes": names,
                 "low": dict(zip(names, self.low[self.first[p]:self.first[p + 1]].tolist()))}
 
 
@@ -214,7 +217,8 @@ class Reader:
 
     def closer(self, pics, q, kind: int, strips: list[Strip]) -> list[Strip]:
         best = sorted((s for s in strips if s.sure > SEEN), key=lambda s: -s.sure)[:2]
-        return [self.look(pics, q, PLACES[kind], s.off + by, tilt) for s in best for by, tilt in ((0, -TILT), (0, TILT), (-0.45, 0), (0.45, 0))]
+        return [self.look(pics, q, PLACES[kind], s.off + by, tilt)
+                for s in best for by, tilt in ((0, -TILT), (0, TILT), (-0.45, 0), (0.45, 0))]
 
     def best(self, strips: list[Strip], texts: list[str]) -> dict[str, float]:
         """For every text its best fit on any strip, all worked out side by side: 0 if it was read letter for letter."""
@@ -229,14 +233,16 @@ class Reader:
         fresh = np.concatenate([np.ones((len(texts), 1), bool), ids[:, 1:] != ids[:, :-1]], 1)
         for step, none in zip(letter, d[:, :, 0].T):
             from_left = np.maximum(after[..., :-1], np.where(fresh[:, 1:], inside[..., :-1], -1e9))
-            now = np.maximum(inside, 0) if n.max() == 1 else np.concatenate([np.maximum(inside[..., :1], 0), np.maximum(inside[..., 1:], from_left)], -1)
+            now = np.maximum(inside, 0)
+            now[..., 1:] = np.maximum(inside[..., 1:], from_left)
             after = np.maximum(inside, after) + none[:, None, None]
             inside = now + step
             np.maximum(best, inside[:, last, n - 1], out=best)
         return dict(zip(texts, (best.max(0) + 0.4 * n).tolist()))
 
     def compare(self, pics, q, cat: Catalogue, printings: list[int], least: float = 0) -> dict[int, Fit | None]:
-        kinds = {kind: self.strips(pics, q, kind) for kind in dict.fromkeys(int(cat.line[p]) for p in printings) if kind in PLACES}
+        lines = dict.fromkeys(int(cat.line[p]) for p in printings)
+        kinds = {kind: self.strips(pics, q, kind) for kind in lines if kind in PLACES}
         if least and not any(s.sure >= least for strips in kinds.values() for s in strips):
             return {}
         first = self.fits(kinds, cat, printings)
@@ -247,7 +253,8 @@ class Reader:
 
     def fits(self, kinds: dict[int, list[Strip]], cat: Catalogue, printings: list[int]) -> dict[int, Fit | None]:
         texts = {p: print_texts(cat, p) for p in printings if cat.line[p] in kinds}
-        read = {kind: self.best(strips, sorted({t for p, x in texts.items() if cat.line[p] == kind for t in x.all()})) for kind, strips in kinds.items()}
+        read = {kind: self.best(strips, sorted({t for p, x in texts.items() if cat.line[p] == kind for t in x.all()}))
+                for kind, strips in kinds.items()}
         out, editions = {}, {}
         for p in printings:
             if p not in texts:
@@ -260,7 +267,7 @@ class Reader:
             out[p] = Fit(number + max(star, dot) if x.code else number, star - dot)
             if x.mark:
                 editions.setdefault(x.number[0], []).append((p, max(known[t] for t in x.mark)))
-        for same in editions.values():                          # editions share a number: their mark only says which of them it is
+        for same in editions.values():                # editions share a number: their mark only says which of them it is
             top = max(m for _, m in same)
             for p, m in same:
                 out[p].score += m - top
@@ -303,7 +310,8 @@ def print_texts(cat: Catalogue, p: int) -> Texts:
         edition, code = cat.head["editions"][cat.edition[p]], full[:3]
         if code in ("WTR", "ARC"):
             first = [f"{full}-{r}"]
-            return Texts([full], mark=[f"●{r} {full}", f"● {full}", f"○{r} {full}", f"○ {full}"] if edition == "unlimited" else first)
+            circles = [f"●{r} {full}", f"● {full}", f"○{r} {full}", f"○ {full}"]
+            return Texts([full], mark=circles if edition == "unlimited" else first)
         ring = "○" if edition == "unlimited" else "●"
         return Texts([full], mark=[f"{ring}{r} {full}", f"{ring} {full}"] if edition in ("first", "unlimited") else [])
     if kind == 1:
@@ -405,7 +413,8 @@ class Scanner:
     def __init__(self, nets: Nets, prints: bytes, catalogue: Catalogue) -> None:
         head, col = blob.load(prints)
         self.nets, self.cat, self.reader, self.scale = nets, catalogue, Reader(nets), head["scale"]
-        self.mean, self.project = np.frombuffer(col["mean"], np.float32), np.frombuffer(col["project"], np.float32).reshape(720, 64)
+        self.mean = np.frombuffer(col["mean"], np.float32)
+        self.project = np.frombuffer(col["project"], np.float32).reshape(720, 64)
         self.prints = np.concatenate([np.frombuffer(col["prints"], np.int8), catalogue.fresh]).reshape(-1, 64).astype(np.float32)
 
     # ---- finding
@@ -522,7 +531,8 @@ class Scanner:
                 continue
             like = {p: a_like for a, a_like in way.near for p in cat.of_art(a) if cat.line[p] in TELLING}
             fits = self.reader.compare(pics, way.q, cat, list(like), LETTERS)
-            options = sorted((Option(p, PICTURE * like[p] + f.score, f.foil, f.score) for p, f in fits.items() if f), key=lambda o: -o.score)
+            options = [Option(p, PICTURE * like[p] + f.score, f.foil, f.score) for p, f in fits.items() if f]
+            options.sort(key=lambda o: -o.score)
             if not options:
                 continue
             best, name = options[0], cat.name[options[0].p]
@@ -549,7 +559,8 @@ class Scanner:
             return [a]
         tl, tr, br, bl = a.q
         left, right = (tl + bl) / 2, (tr + br) / 2              # two cards on their side, one above the other
-        pair = [p for p in self.settle(pics, [Place(np.array(q), 0) for q in ([left, tl, tr, right], [bl, left, right, br])]) if p.known]
+        halves = [Place(np.array(q), 0) for q in ([left, tl, tr, right], [bl, left, right, br])]
+        pair = [p for p in self.settle(pics, halves) if p.known]
         if pair or a.known:
             return pair or [a]
         if _side(tl, bl) >= LEGIBLE and a.ways:
@@ -592,7 +603,8 @@ class Scanner:
                 places = other
         places = [b for a in places for b in self.again(pics, a)]
         named = [a.q for a in places if a.known]
-        order = _apart_only([Place(a.q, 100 + a.sure if a.known else a.sure, [a]) for a in places], 0.4)       # the named ones first
+        named_first = [Place(a.q, 100 + a.sure if a.known else a.sure, [a]) for a in places]
+        order = _apart_only(named_first, 0.4)
         cards = []
         for a in (p.ways[0] for p in order):
             if not a.known and _covered(a.q, named) >= COVERED or not a.ways or a.sure <= CARD and a.lead < LEAD:

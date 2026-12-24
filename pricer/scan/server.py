@@ -30,11 +30,14 @@ from pricer.cardlist import table_text
 from pricer.scan import pack
 from pricer.util import USER_AGENT, data_dir
 
+PRINTS = "scan-prints.tsv"                   # in the data folder: fingerprints of cards newer than this version of Pricer
 PORT = 8437                                  # fixed, because a browser keeps its saved cards per address
 WEB = resources.files("pricer.scan").joinpath("web")
 DATA = resources.files("pricer.scan").joinpath("data")
 LARGEST = 8 << 20                            # bytes a page may send
+SENT = ("game", "name", "set", "number", "finish", "edition", "variant", "condition", "place", "offer")
 PAUSE = 0.12                                 # seconds between two pictures from the same publisher
+SERVED = (".html", ".css", ".js", ".svg", ".wasm", ".bin")
 PICTURES = ("https://cards.scryfall.io/", "https://legendstory-production-s3-public.s3.amazonaws.com/",
             "https://d2wlb52bya4y8z.cloudfront.net/", "https://storage.googleapis.com/")
 RULES = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: " + " ".join(p[:-1] for p in PICTURES)
@@ -44,16 +47,16 @@ mimetypes.add_type("application/wasm", ".wasm")
 
 
 class ScanServer:
-    """on_cards(text, summary) gets every batch the page sends, as a table that Card list reads. It is called on a server thread."""
+    """on_cards(text, summary) gets every batch the page sends, as a table that Card list reads. A server thread calls it."""
 
     def __init__(self, db_path: Path, on_cards: Callable[[str, str], None]) -> None:
         self.db_path, self.on_cards = db_path, on_cards
         self.secret = secrets.token_urlsafe(9)
-        self.fresh_path = data_dir() / "scan-prints.tsv"
+        self.fresh_path = data_dir() / PRINTS
         self.phone_seen: float | None = None                       # when a phone last asked for something
         self.lock = threading.Lock()
         self._pack: tuple[str, bytes] = ("", b"")                  # stamp, gzipped file
-        self._unseen: list[tuple[tuple[str, str, str], str]] = []
+        self._unseen: dict[str, str] = {}                          # new cards, "game set number": where their picture is
         self._last_picture = 0.0
         self._servers: dict[str, http.server.ThreadingHTTPServer] = {}
 
@@ -68,7 +71,7 @@ class ScanServer:
     def allow_phone(self, on: bool) -> str | None:
         """Opens or closes the door for phones on the same network. Returns the address to open, None if closed or offline."""
         for host in [h for h in self._servers if h != "127.0.0.1"]:
-            self._servers.pop(host).shutdown()
+            self._close(host)
         host = lan_address() if on else None
         if not host:
             return None
@@ -76,9 +79,8 @@ class ScanServer:
         return self.address(host)
 
     def stop(self) -> None:
-        for server in self._servers.values():
-            server.shutdown()
-        self._servers.clear()
+        for host in list(self._servers):
+            self._close(host)
 
     def address(self, host: str) -> str:
         return f"http://{host}:{self._servers[host].server_address[1]}/{self.secret}/"
@@ -90,7 +92,12 @@ class ScanServer:
                 break
         server.owner = self
         self._servers[host] = server
-        threading.Thread(target=server.serve_forever, name=f"scan page {host}", daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(0.2,), name=f"scan page {host}", daemon=True).start()
+
+    def _close(self, host: str) -> None:
+        server = self._servers.pop(host)
+        server.shutdown()
+        server.server_close()                                      # or the next start would find its own port taken
 
     # ---- what the page asks for
 
@@ -109,24 +116,25 @@ class ScanServer:
                 with contextlib.suppress(OSError, ValueError, KeyError):
                     info = json.loads(note.read_text(encoding="utf-8"))
                     if info["stamp"] == stamp:
-                        self._unseen = [(tuple(key), url) for key, url in info["unseen"]]
-                        self._pack = (stamp, saved.read_bytes())
+                        self._unseen, self._pack = info["unseen"], (stamp, saved.read_bytes())
                         return self._pack
                 data, unseen = pack.build(con, fresh)
-            self._unseen, self._pack = list(unseen.items()), (stamp, gzip.compress(data, 6))
+            self._unseen = {" ".join(key): url for key, url in unseen.items()}
+            self._pack = (stamp, gzip.compress(data, 6))
             with contextlib.suppress(OSError):
                 note.unlink(missing_ok=True)
                 saved.write_bytes(self._pack[1])
                 note.write_text(json.dumps({"stamp": stamp, "unseen": self._unseen}), encoding="utf-8")
             return self._pack
 
-    def unseen(self) -> list[int]:
+    def unseen(self) -> list[str]:
+        """The cards newer than Pricer's fingerprints."""
         self.price_file()
-        return list(range(len(self._unseen)))
+        return list(self._unseen)
 
-    def fresh_picture(self, i: int) -> bytes:
-        """The small picture of a card without a fingerprint, from its publisher, a few a second at most."""
-        url = self._unseen[i][1].replace("/normal/", "/small/")
+    def fresh_picture(self, card: str) -> bytes:
+        """The small picture of one of those, from its publisher, a few a second at most."""
+        url = self._unseen[card].replace("/normal/", "/small/")
         if not url.startswith(PICTURES):
             raise LookupError("unknown publisher")
         with self.lock:
@@ -135,27 +143,28 @@ class ScanServer:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=30) as r:
             return r.read(LARGEST)
 
-    def keep_prints(self, rows: list) -> None:
-        known = pack.load_fresh(self.fresh_path)
-        new = {}
-        for i, numbers in rows:
-            key, data = self._unseen[int(i)][0], bytes(int(n) & 255 for n in numbers)
-            if len(data) == 64 and key not in known:
+    def keep_prints(self, prints: dict[str, list[int]]) -> None:
+        """Their fingerprints, made by the page: {card: 64 whole numbers}."""
+        known, new = pack.load_fresh(self.fresh_path), {}
+        for card, numbers in prints.items():
+            key, data = tuple(card.split(" ", 2)), bytes(int(n) & 255 for n in numbers)
+            if card in self._unseen and len(data) == 64 and key not in known:
                 new[key] = data
         pack.add_fresh(self.fresh_path, new)
 
     def picture_address(self, ask: dict[str, str]) -> str | None:
         with contextlib.closing(self.connect()) as con:
-            row = con.execute("""SELECT image_url FROM printing WHERE game = ? AND set_code = ? AND collector_number = ? AND name = ?
-                                 AND COALESCE(edition, '') = ? AND image_url IS NOT NULL LIMIT 1""",
+            row = con.execute("""SELECT image_url FROM printing
+                                 WHERE game = ? AND set_code = ? AND collector_number = ? AND name = ?
+                                   AND COALESCE(edition, '') = ? AND image_url IS NOT NULL LIMIT 1""",
                               [ask.get(k, "") for k in ("game", "set", "number", "name", "edition")]).fetchone()
         return row[0] if row and row[0].startswith(PICTURES) else None
 
     def receive(self, sent: dict) -> list[str]:
         """Hands the cards to Card list with their exact SKUs. Returns the names it could not place."""
         with contextlib.closing(self.connect()) as con:
-            cards = [{**{k: str(c.get(k) or "") for k in ("game", "name", "set", "number", "finish", "edition", "variant", "condition", "place", "offer")},
-                      "qty": max(1, int(c.get("qty") or 1)), "sku": sku_of(con, c)} for c in sent["cards"]]
+            cards = [{**{k: str(c.get(k) or "") for k in SENT}, "qty": max(1, int(c.get("qty") or 1)), "sku": sku_of(con, c)}
+                     for c in sent["cards"]]
         good = [c for c in cards if c["sku"]]
         if good:
             self.on_cards(table_text(good), describe(good, sent.get("mode") == "buy"))
@@ -177,7 +186,8 @@ def sku_of(con: sqlite3.Connection, card: dict) -> str | None:
                          WHERE p.game = ? AND p.set_code = ? AND p.collector_number = ? AND p.name = ?
                            AND COALESCE(p.edition, '') = ? AND p.variant_tags = ?
                          ORDER BY EXISTS (SELECT 1 FROM listing_match m WHERE m.sku_id = k.sku_id) DESC, p.rowid LIMIT 1""",
-                      [str(card.get(k, "")) for k in ("finish", "game", "set", "number", "name", "edition", "variant")]).fetchone()
+                      [str(card.get(k) or "") for k in ("finish", "game", "set", "number", "name", "edition", "variant")]
+                      ).fetchone()
     return row[0] if row else None
 
 
@@ -203,8 +213,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _send(self, code: int, body: bytes = b"", kind: str = "text/plain; charset=utf-8", **headers: str) -> None:
         self.send_response(code)
         for name, value in {"Content-Type": kind, "Content-Length": str(len(body)), "Cache-Control": "no-cache",
-                            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": RULES,
-                            "Cross-Origin-Resource-Policy": "same-origin",
+                            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                            "Content-Security-Policy": RULES, "Cross-Origin-Resource-Policy": "same-origin",
                             **{k.replace("_", "-"): v for k, v in headers.items()}}.items():
             self.send_header(name, value)
         self.end_headers()
@@ -227,9 +237,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             owner.phone_seen = time.time()
         if path.startswith("/data/"):
             return path[1:]
-        if secrets.compare_digest(path[1:len(owner.secret) + 1].encode(), owner.secret.encode()) and path[len(owner.secret) + 1:][:1] == "/":
-            return path[len(owner.secret) + 2:]
-        self._send(404, "This page has moved. Open it again from Pricer: Scan, on the PC.".encode())
+        secret, slash, rest = path[1:].partition("/")
+        if slash and secrets.compare_digest(secret.encode(), owner.secret.encode()):
+            return rest
+        self._send(404, b"This page has moved. Open it again from Pricer: Scan, on the PC.")
         return None
 
     def do_GET(self) -> None:                                                                      # noqa: N802 - the library's name
@@ -257,23 +268,23 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send(503, f"Pricer's database is busy or not ready ({e}). Try again in a minute.".encode())
 
     def _get(self, path: str) -> None:
-        owner = self.server.owner
+        owner, ask = self.server.owner, dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
         if path == "api/pack":
             stamp, body = owner.price_file()
             self._file(body, "application/octet-stream", f'"{zlib.crc32(stamp.encode()):08x}"', Content_Encoding="gzip")
         elif path == "api/unseen":
             self._json(owner.unseen())
-        elif path.startswith("api/fresh/"):
-            self._send(200, owner.fresh_picture(int(path[10:])), "image/jpeg")
+        elif path == "api/fresh":
+            self._send(200, owner.fresh_picture(ask["card"]), "image/jpeg")
         elif path == "api/picture":
-            url = owner.picture_address(dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query)))
+            url = owner.picture_address(ask)
             if url:
                 self._send(302, Location=url, Cache_Control="private, max-age=86400")
             else:
                 self._send(404)
         else:
             folder, name = (DATA, path[5:]) if path.startswith("data/") else (WEB, path or "index.html")
-            if name not in {f.name for f in folder.iterdir() if f.name.rsplit(".", 1)[-1] in ("html", "css", "js", "svg", "wasm", "bin")}:
+            if name not in {f.name for f in folder.iterdir() if f.name.endswith(SERVED)}:
                 self._send(404, b"There is no such page.")
                 return
             body = folder.joinpath(name).read_bytes()
@@ -281,7 +292,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _post(self, path: str) -> None:
         length = int(self.headers.get("Content-Length") or 0)
-        if length > LARGEST or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+        if not 0 <= length <= LARGEST or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             self.close_connection = True
             self._send(400, b"Pricer only takes a list of cards here.")
             return

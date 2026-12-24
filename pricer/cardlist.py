@@ -680,8 +680,8 @@ def table_text(cards: list[dict]) -> str:
     rows = csv.writer(buf, lineterminator="\n")
     rows.writerow([*OUTPUT_HEADINGS[:9], *(k.capitalize() for k in extra)])
     for c in cards:
-        rows.writerow([_cell(v) for v in (c["qty"], c["game"].upper(), c["name"], c["set"].upper(), c["number"], c["finish"], c["edition"],
-                                          c["variant"], c["sku"], *(c.get(k) or "" for k in extra))])
+        rows.writerow([_cell(v) for v in (c["qty"], c["game"].upper(), c["name"], c["set"].upper(), c["number"], c["finish"],
+                                          c["edition"], c["variant"], c["sku"], *(c.get(k) or "" for k in extra))])
     return buf.getvalue()
 
 

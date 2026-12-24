@@ -39,18 +39,19 @@ const jobs = {
   async load() {
     const [nets, prints, pack, kernels] = await Promise.all([bytes("../data/nets.bin"), bytes("../data/prints.bin"), bytes("api/pack"), bytes("kernels.wasm")]);
     if (!WebAssembly.validate(kernels)) throw new Error("This browser is too old for scanning. Please update it, then open this page again.");
+    const read = await Nets.create(open(nets), kernels);
     cat = new Catalogue(open(pack));
-    scanner = new Scanner(await Nets.create(open(nets), kernels), open(prints), cat);
+    scanner = new Scanner(read, open(prints), cat);
     const { made, prices, sets, unseen } = cat.head;
     return { made, prices, unseen, printings: cat.size, sets: sets.map(({ game, code, name, year }) => ({ game, code, name, year })) };
   },
 
   /** Everything on a photo. quick: only what is large, for a live camera. */
   async scan({ bitmap, quick, crops = true }, tell) {
-    const pic = pixels(bitmap), share = (q) => q.map(([x, y]) => [x / pic.w, y / pic.h]), out = [];
+    const pic = pixels(bitmap), from = cat, share = (q) => q.map(([x, y]) => [x / pic.w, y / pic.h]), out = [];
     const { cards, pics } = scanner.scan(pic, (step, value) => tell(step, step === "places" ? value.map(share) : { q: share(value.q), state: value.state }), quick);
     for (const c of cards) out.push({
-      ...c, q: share(c.q), options: c.options.slice(0, MOST).map((o) => ({ ...cat.describe(o.p), score: o.score })), picture: crops ? await crop(pics, c.q) : null,
+      ...c, q: share(c.q), options: c.options.slice(0, MOST).map((o) => ({ ...from.describe(o.p), score: o.score })), picture: crops ? await crop(pics, c.q) : null,
     });
     return { cards: out, w: pic.w, h: pic.h };
   },

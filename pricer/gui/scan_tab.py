@@ -12,7 +12,6 @@ from dataclasses import asdict
 from tkinter import ttk
 
 from pricer import cardlist
-from pricer.gui import theme as th
 from pricer.gui.widgets import make_tree, panel, wrapping
 from pricer.labels import FINISHES, variant_label
 from pricer.scan import qr
@@ -20,21 +19,25 @@ from pricer.scan.quick import Finder, Printing
 from pricer.scan.server import ScanServer
 from pricer.util import data_dir
 
-ABOUT = "Photograph a binder page, cards on a table or a single card. Every card is named with its printing and lowest price, and the finished list opens in Card list."
+ABOUT = ("Photograph a binder page, cards on a table or a single card. Every card is named with its printing and lowest price, "
+         "and the finished list opens in Card list.")
 STEPS = """\
-1.  Put the phone on the same Wi-Fi as this PC.
-2.  Point its camera at the code and open the link.
-3.  If Windows asks, let Pricer use private networks."""
-NOT_OPEN = "No phone yet. If the page does not open there, set this Wi-Fi to Private in Windows: Settings, Network and internet, the network's name."
+1.  Use the same Wi-Fi as this PC.
+2.  Point the phone's camera at the code.
+3.  If Windows asks, allow private networks."""
+NOT_OPEN = ("Does the page not open there? Then set this Wi-Fi to Private in Windows: Settings, Network and internet, the "
+            "network's name.")
 NO_NETWORK = "This PC is not on a network now, so a phone cannot reach it."
-WAIT = 25                                                             # seconds without a phone before that is said
+WAIT = 40                                                             # seconds without a phone before that is said
 TYPING = "A set and number, or a name: WTR043, MH3 123. Add f for foil, x2 for two. Then just 124 for the next card of the set."
 QUIET = 4                                                             # light squares round a QR code, which readers need
 
-CHOICES = (("card", "Card", 230, False), ("set", "Set", 170, False), ("num", "#", 80, True), ("kind", "Edition, treatment", 170, False),
-           ("finishes", "Finishes", 150, False))
-COLUMNS = (("qty", "Qty", 45, True), ("card", "Card", 220, False), ("num", "Number", 90, False), ("finish", "Finish", 130, False),
-           ("low", "Lowest sale", 100, True), ("store", "Store", 130, False), ("next", "Next lowest", 100, True), ("bid", "Best bid (cash)", 120, True))
+SIDE = 320                                                            # the width of the camera panel
+CHOICES = (("card", "Card", 230, False), ("set", "Set", 180, False), ("num", "#", 80, True),
+           ("kind", "Edition, treatment", 170, False), ("finishes", "Finishes", 150, False))
+COLUMNS = (("qty", "Qty", 45, True), ("card", "Card", 245, False), ("num", "Number", 90, False), ("finish", "Finish", 110, False),
+           ("low", "Lowest sale", 100, True), ("store", "Store", 120, False), ("next", "Next lowest", 100, True),
+           ("bid", "Best bid", 85, True))
 
 
 class ScanTab(ttk.Frame):
@@ -48,10 +51,14 @@ class ScanTab(ttk.Frame):
         self._build_camera()
         self._build_typing()
 
+    def destroy(self) -> None:
+        self.server.stop()
+        super().destroy()
+
     # ----------------------------------------------------------------- with a camera
     def _build_camera(self) -> None:
         px = self.app.px
-        side = ttk.Frame(self, width=px(360))
+        side = ttk.Frame(self, width=px(SIDE))
         side.grid(row=0, column=0, sticky="nsew", padx=(0, px(12)))
         side.pack_propagate(False)
         box = panel(side, "With a camera", fill="both", expand=True)
@@ -65,8 +72,10 @@ class ScanTab(ttk.Frame):
         self.code = tk.Canvas(self.phone, bg="#FFFFFF", highlightthickness=0, borderwidth=0)
         self.code.pack(pady=(px(4), px(8)))
         self.address = tk.StringVar()
-        ttk.Entry(self.phone, textvariable=self.address, state="readonly", font=self.app.f["mono_s"], justify="center").pack(fill="x")
-        wrapping(ttk.Label(self.phone, text=STEPS, style="Panel.TLabel")).pack(fill="x", pady=(px(10), 0))
+        ttk.Entry(self.phone, textvariable=self.address, state="readonly", font=self.app.f["mono_s"],
+                  justify="center").pack(fill="x")
+        self.phone_help = tk.StringVar()
+        wrapping(ttk.Label(self.phone, textvariable=self.phone_help, style="Panel.TLabel")).pack(fill="x", pady=(px(10), 0))
 
     def open_here(self) -> None:
         address = self.server.start()
@@ -112,9 +121,11 @@ class ScanTab(ttk.Frame):
             return
         seen, now = self.server.phone_seen, time.time()
         if seen is None:
-            self.phone_state.set("Waiting for the phone" if now - self.waiting_since < WAIT else NOT_OPEN)
+            self.phone_state.set("Waiting for the phone")
+            self.phone_help.set(STEPS if now - self.waiting_since < WAIT else NOT_OPEN)
         else:
             self.phone_state.set("The phone is connected." if now - seen < 60 else "The phone was here earlier.")
+            self.phone_help.set("")
         self.after(1000, self._watch)
 
     def received(self, text: str, what: str) -> None:
@@ -149,7 +160,8 @@ class ScanTab(ttk.Frame):
         bar.grid(row=4, column=0, sticky="ew")
         self.total = tk.StringVar()
         self.buttons = [ttk.Button(bar, text="Open in Card list", style="Accent.TButton", command=self.to_list),
-                        ttk.Button(bar, text="Remove", command=self.remove), ttk.Button(bar, text="Clear", style="Ghost.TButton", command=self.clear)]
+                        ttk.Button(bar, text="Remove", command=self.remove),
+                        ttk.Button(bar, text="Clear", style="Ghost.TButton", command=self.clear)]
         for b in self.buttons:
             b.pack(side="left", padx=(0, px(8)))
         ttk.Label(bar, textvariable=self.total, style="Section.TLabel").pack(side="right")
@@ -172,7 +184,8 @@ class ScanTab(ttk.Frame):
 
     def _table(self, parent, name: str, columns: tuple, height: int | None = None) -> ttk.Treeview:
         cols, heads, widths, numeric = zip(*columns)
-        t = make_tree(self.app, parent, name, cols, heads, widths, numeric=[c for c, n in zip(cols, numeric) if n], flex=("card", "set"))
+        t = make_tree(self.app, parent, name, cols, heads, widths, numeric=[c for c, n in zip(cols, numeric) if n],
+                      flex=("card", "set"))
         if height:
             t.configure(height=height, selectmode="browse")
             t.master.pack_configure(expand=False, fill="x")
@@ -201,8 +214,10 @@ class ScanTab(ttk.Frame):
             self.found = printings or names
         self.choices.delete(*self.choices.get_children())
         for i, p in enumerate(self.found):
-            row = (p.name, p.set_name, p.number, variant_label(p.variant, "", p.edition),
-                   ", ".join(dict.fromkeys(FINISHES.get(f, f) for f in p.skus))) if isinstance(p, Printing) else (p, "", "", "", "")
+            row = (p, "", "", "", "")
+            if isinstance(p, Printing):
+                finishes = ", ".join(dict.fromkeys(FINISHES.get(f, f) for f in p.skus))
+                row = (p.name, p.set_name, p.number, variant_label(p.variant, "", p.edition), finishes)
             self.choices.insert("", "end", iid=str(i), values=row, tags=["odd"] if i % 2 else [])
         if self.found:
             self.choices.selection_set("0")
@@ -240,11 +255,12 @@ class ScanTab(ttk.Frame):
             lines = cardlist.price_list(con, cardlist.CardList(cardlist.TABLE, items))
         for x in lines:
             if x.skus:
-                price = [f"{o.price:,.2f}" for o in x.asks[:2]] + ["", ""]
+                low, following = ([f"{o.price:,.2f}" for o in x.asks[:2]] + ["", ""])[:2]
                 k = x.skus[0]
+                number = k["collector_number"] if k["game"] == "fab" else f"{k['set_code'].upper()} {k['collector_number']}"
                 row = self.typed.insert("", 0, values=(
-                    x.item.qty, x.name, k["collector_number"] if k["game"] == "fab" else f"{k['set_code'].upper()} {k['collector_number']}",
-                    FINISHES.get(k["finish"], k["finish"]), price[0], x.ask.store if x.ask else "", price[1], f"{x.bid.price:,.2f}" if x.bid else ""))
+                    x.item.qty, x.name, number, FINISHES.get(k["finish"], k["finish"]), low, x.ask.store if x.ask else "",
+                    following, f"{x.bid.price:,.2f}" if x.bid else ""))
                 self.lines[row] = x
         self._changed()
 

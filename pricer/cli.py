@@ -145,7 +145,8 @@ def cmd_scan(args) -> int:
     try:
         from pricer.scan import folder
     except ImportError as e:
-        print(f'This command needs numpy and Pillow ({e.name} is missing). Install them with: pip install "pricer[scan]"', file=sys.stderr)
+        print(f"This command needs numpy and Pillow ({e.name} is missing). To install them: pip install -e .[scan]",
+              file=sys.stderr)
         return 1
     files = folder.photos(args.photos)
     if not files:
@@ -160,9 +161,11 @@ def cmd_scan(args) -> int:
     for c in cards:
         price = f"A${c['low'] / 100:,.2f}" if c["low"] and c["sku"] else ""
         what = f"{c['name']}, {c['set'].upper()} {c['number']}, {c['finish']}" if c["sku"] else c["note"]
-        print(f"{marks[c['state']]} {c['place']:<28} {what:<62} {price:>10}" + (f"  {c['note']}" if c["state"] == "check" else ""))
+        note = f"  {c['note']}" if c["state"] == "check" else ""
+        print(f"{marks[c['state']]} {c['place']:<28} {what:<62} {price:>10}{note}")
+    check, unknown = (sum(c["state"] == s for c in cards) for s in ("check", "unknown"))
     print(f"\n{len(known)} cards, A${sum(c['low'] for c in known) / 100:,.2f} at the lowest store prices. "
-          f"{sum(c['state'] == 'check' for c in cards)} to check (?), {sum(c['state'] == 'unknown' for c in cards)} not recognised (-).")
+          f"{check} to check (?), {unknown} not recognised (-).")
     if args.out:
         Path(args.out).write_text(cardlist.table_text(known), encoding="utf-8-sig")
         print(f"Saved {args.out}. It opens in Card list, or with: pricer list {args.out}")

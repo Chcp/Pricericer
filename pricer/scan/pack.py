@@ -119,8 +119,8 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
                 col[key].append(value)
         heads[-1]["end"] = len(numbers)
     dates = con.execute("SELECT MAX(finished_at) FROM scrape_run WHERE kind != 'catalogue'").fetchone()[0]
-    head = {"version": VERSION, "made": f"{dt.datetime.now():%Y-%m-%d %H:%M}", "prices": (dates or "")[:10], "arts": arts + len(fresh),
-            "unseen": len(unseen), "sets": heads,
+    head = {"version": VERSION, "made": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}", "prices": (dates or "")[:10],
+            "arts": arts + len(fresh), "unseen": len(unseen), "sets": heads,
             "codes": codes.items, "editions": editions.items, "editionNames": [EDITIONS.get(e, "") for e in editions.items],
             "variants": variants.items, "variantNames": [variant_label(v, "") for v in variants.items]}
     prints = array("b", b"".join(fresh.values()))

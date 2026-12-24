@@ -13,7 +13,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from pricer.scan import engine, pack
-from pricer.scan.server import sku_of
+from pricer.scan.server import PRINTS, sku_of
+from pricer.util import data_dir
 
 PHOTOS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 PLAIN = ("nonfoil", "standard")
@@ -40,13 +41,18 @@ def finish_of(finishes: list[str], foil: bool) -> str:
 def scan(con: sqlite3.Connection, files: list[Path], foil: bool = False, condition: str = "NM",
          tell: Callable[[str], None] = print) -> Iterator[dict]:
     """Every card on the photos as a line for cardlist.table_text, with its state, its lowest price in cents and a note."""
-    data, unseen = pack.build(con)
+    data, unseen = pack.build(con, pack.load_fresh(data_dir() / PRINTS))
     if unseen:
-        tell(f"{len(unseen)} cards are newer than Pricer's pictures. The scan page can learn them; here they stay unknown.")
+        tell(f"{len(unseen):,} cards are newer than Pricer's fingerprints. Open the scan page once to learn them.")
     scanner = engine.scanner(data)
     for path in files:
         start = time.perf_counter()
-        cards = scanner.scan(engine.open_photo(path))
+        try:
+            photo = engine.open_photo(path)
+        except OSError:
+            tell(f"{path.name}: this is not a photo that can be opened")
+            continue
+        cards = scanner.scan(photo)
         took, sure = time.perf_counter() - start, sum(c.state == "sure" for c in cards)
         named = sum(c.state != "unknown" for c in cards)
         tell(f"{path.name}: {len(cards)} {'place' if len(cards) == 1 else 'places'}, {named} named, {sure} sure, {took:.1f} s")

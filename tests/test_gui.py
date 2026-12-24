@@ -91,7 +91,7 @@ def test_app_search_empty_db(app):
     app.search_tab.query.set("jace")
     app.search_tab.run()
     assert "No matches" in app.search_tab.info.get()
-    assert app.nb.index("end") == 4
+    assert app.nb.index("end") == 5
 
 
 def test_rematch_job_finishes(app):
@@ -615,7 +615,7 @@ def test_only_web_addresses_are_opened(app, briar, monkeypatch):
 def test_tabs_and_header_say_what_is_there(app, briar):
     app.refresh_status()
     titles = [app.nb.tab(i, "text") for i in range(app.nb.index("end"))]
-    assert titles[:3] == ["Search", "Card list", "Update prices"] and titles[3].startswith("Review")
+    assert titles[:4] == ["Search", "Card list", "Scan", "Update prices"] and titles[4].startswith("Review")
     assert app.fresh_var.get().startswith("Store prices:")
 
 
@@ -705,3 +705,48 @@ def test_a_fitted_column_leaves_room_for_the_cell_padding_on_a_4k_screen(app):
         app.tk.call("tk", "scaling", was)
         style.configure("Cell", padding=padding or (6, 0))
         app.reset_columns()
+
+
+def test_typed_cards_get_prices_and_go_to_card_list(app, fab_files):
+    with db.connect(app.db_path) as con:
+        fabcube.load(con, *fab_files)
+        con.commit()
+    tab = app.scan_tab
+    for text in ("wtr044 x2", "44 rf"):                      # a set and number, then the same card in foil by its number alone
+        tab.text.set(text)
+        tab.look()
+        tab.choices.selection_set(str([p.edition for p in tab.found].index("unlimited")))
+        tab.add()
+    assert tab.text.get() == "" and not tab.found
+    rows = [tab.typed.item(r, "values")[:4] for r in tab.typed.get_children()]
+    assert rows == [("1", "Spinal Crush", "WTR044", "Rainbow foil"), ("2", "Spinal Crush", "WTR044", "Non-foil")]
+    assert tab.total.get().startswith("3 cards") and tab.saved.exists()
+    tab.text.set("spinal")                                   # part of a name shows the names, then the printings of the one chosen
+    tab.look()
+    assert "Spinal Crush" in {p if isinstance(p, str) else p.name for p in tab.found}
+    tab.text.set("zzzz")
+    tab.look()
+    assert "No card found" in tab.help.get()
+    tab.to_list()
+    assert app.nb.select() == str(app.list_tab)
+    assert "Spinal Crush" in app.list_tab.text.get("1.0", "end")
+    tab.clear()
+    assert not tab.lines and not tab.saved.exists()
+
+
+def test_a_scanned_batch_opens_in_card_list(app, fab_files, monkeypatch):
+    with db.connect(app.db_path) as con:
+        fabcube.load(con, *fab_files)
+        con.commit()
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    app.scan_tab.open_here()
+    assert opened[0].startswith("http://localhost:")
+    app.scan_tab.server.price_file()                         # waits for the thread that makes it
+    app.scan_tab.server.receive({"cards": [{"game": "fab", "name": "Spinal Crush", "set": "WTR", "number": "WTR044",
+                                            "finish": "rainbow", "edition": "unlimited", "variant": "", "qty": 3}]})
+    app._drain_queue()
+    app.scan_tab.server.stop()
+    assert app.nb.select() == str(app.list_tab)
+    assert "3 scanned cards" in app.list_tab.info.get() + app.list_tab.source
+    assert "rainbow" in app.list_tab.text.get("1.0", "end")

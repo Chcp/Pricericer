@@ -81,19 +81,24 @@ class Printing:
 
     def finish(self, want: str) -> str:
         """The finish asked for if there is one, else the closest ("plain" or "foil"), else its first."""
-        return want if want in self.skus else next((f for f in self.skus if (f in PLAIN) == (want in (*PLAIN, "plain"))), next(iter(self.skus)))
+        if want in self.skus:
+            return want
+        plain = want in (*PLAIN, "plain")
+        return next((f for f in self.skus if (f in PLAIN) == plain), next(iter(self.skus)))
 
     def item(self, entry: Entry) -> Item:
         finish = self.finish(entry.finish)
-        return Item(0, self.name, entry.qty, self.name, self.set, self.number, finish, self.game, self.edition, self.variant, self.skus[finish])
+        return Item(0, self.name, entry.qty, self.name, self.set, self.number, finish, self.game, self.edition, self.variant,
+                    self.skus[finish])
 
 
 class Finder:
     """Looks typed cards up in the catalogue."""
 
     def __init__(self, con: sqlite3.Connection) -> None:
-        self.sets = {(r["game"], r["set_code"].lower()): r["set_code"] for r in con.execute("SELECT DISTINCT game, set_code FROM printing")}
-        self.names: dict[str, str] | None = None                              # compared name: name, read when a name is first typed
+        sets = con.execute("SELECT DISTINCT game, set_code FROM printing")
+        self.sets = {(r["game"], r["set_code"].lower()): r["set_code"] for r in sets}
+        self.names: dict[str, str] | None = None                # compared name: name, read when a name is first typed
 
     def parse(self, text: str, last: tuple[str, str] | None = None) -> Entry:
         return parse(text, lambda game, code: (game, code.lower()) in self.sets, last)
@@ -118,10 +123,13 @@ class Finder:
 
 def _printings(con: sqlite3.Connection, where: str, args: tuple, limit: int) -> list[Printing]:
     out: dict[tuple, Printing] = {}
-    for r in con.execute(f"""SELECT p.game, p.name, p.set_code, p.collector_number, p.edition, p.variant_tags, k.finish, k.sku_id, s.name AS set_name
+    for r in con.execute(f"""SELECT p.game, p.name, p.set_code, p.collector_number, p.edition, p.variant_tags,
+                                    k.finish, k.sku_id, s.name AS set_name
                              FROM printing p JOIN sku k ON k.printing_id = p.printing_id
                              LEFT JOIN card_set s ON s.game = p.game AND s.set_code = p.set_code
-                             WHERE {where} ORDER BY s.released_at DESC, p.set_code, LENGTH(p.collector_number), p.collector_number, p.rowid""", args):
+                             WHERE {where}
+                             ORDER BY s.released_at DESC, p.set_code, LENGTH(p.collector_number), p.collector_number,
+                                      p.rowid""", args):
         edition = "" if r["edition"] in (None, "none") else r["edition"]
         key = r["game"], r["name"], r["set_code"], r["collector_number"], edition, r["variant_tags"]
         if key not in out:
