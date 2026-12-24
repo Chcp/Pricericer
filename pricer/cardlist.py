@@ -674,8 +674,8 @@ def to_text(lines: list[Line], delimiter: str = ",") -> str:
 
 
 def table_text(cards: list[dict]) -> str:
-    """Cards known by their SKU as a Pricer list. Condition, place and offer are for the reader; `parse` passes them by."""
-    extra = [k for k in ("condition", "place", "offer") if any(c.get(k) for c in cards)]
+    """Cards known by their SKU as a Pricer list. The columns after the SKU are for the reader; `parse` passes them by."""
+    extra = [k for k in ("condition", "place", "offer", "note") if any(c.get(k) for c in cards)]
     buf = io.StringIO()
     rows = csv.writer(buf, lineterminator="\n")
     rows.writerow([*OUTPUT_HEADINGS[:9], *(k.capitalize() for k in extra)])

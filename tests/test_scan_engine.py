@@ -1,0 +1,101 @@
+"""The recogniser on made-up cards: the right printing by its small print, a question where that cannot be read, and the same
+answers in Python and in the page's own code."""
+
+import json
+
+import pytest
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("PIL")
+
+from pricer import cli, db  # noqa: E402
+from pricer.catalog import scryfall  # noqa: E402
+from pricer.scan import engine, folder, pack  # noqa: E402
+from tests import scan_cards  # noqa: E402
+from tests.conftest import card  # noqa: E402
+
+# name, set, number and the number that picks the picture: two pairs share a picture and differ only in their small print
+CARDS = [("Amber Falcon", "xaa", "12", 1), ("Broken Compass", "xaa", "87", 2), ("Cinder Path", "xaa", "140", 3), ("Cinder Path", "xbb", "233", 3),
+         ("Dusk Warden", "xbb", "7", 4), ("Dusk Warden", "xaa", "201", 4), ("Ember Well", "xbb", "56", 5), ("Frost Lantern", "xbb", "301", 6)]
+NAMES = {(s, n): name for name, s, n, _ in CARDS}
+PAGE = [("xaa", "12"), ("xaa", "87"), ("xbb", "233"), ("xaa", "201"), ("xbb", "56"), ("xbb", "301")]
+
+
+def picture(key, mark="•"):
+    art = next(art for _, s, n, art in CARDS if (s, n) == key)
+    return scan_cards.draw(art, [f"R {int(key[1]):04}", f"{key[0].upper()} {mark} EN"])
+
+
+@pytest.fixture(scope="module")
+def shelf(tmp_path_factory):
+    """A database with the made-up cards, the fingerprints of their pictures and its price file."""
+    tmp = tmp_path_factory.mktemp("scan")
+    (tmp / "cards.json").write_text("[\n" + ",\n".join(json.dumps(card(n, s, k, set_name=f"Test set {s}")) for n, s, k, _ in CARDS) + "\n]\n",
+                                    encoding="utf-8")
+    con = db.connect(tmp / "test.db")
+    scryfall.load_cards(con, tmp / "cards.json")
+    con.commit()
+    fresh = {("mtg", s, n): engine.print_of(np.asarray(scan_cards.draw(art, []))) for _, s, n, art in CARDS}
+    yield tmp / "test.db", fresh, pack.build(con, fresh)[0]
+    con.close()
+
+
+@pytest.fixture(scope="module")
+def scanner(shelf):
+    return engine.scanner(shelf[2])
+
+
+def said(scanner, cards):
+    found = [(scanner.cat.describe(c.options[0].p), c) for c in cards]
+    return [((d["set"], d["number"]), c.state, c.row, c.column) for d, c in found]
+
+
+def test_a_page_is_read_in_order_with_the_right_printings(scanner):
+    found = scanner.scan(scan_cards.photo([picture(k) for k in PAGE], 3))
+    assert said(scanner, found) == [(k, "sure", i // 3 + 1, i % 3 + 1) for i, k in enumerate(PAGE)]
+    assert all(c.foil < 0 for c in found)                       # the dot of a plain card
+
+
+def test_a_page_upside_down_and_a_foil_star(scanner):
+    found = scanner.scan(scan_cards.photo([picture(k, "★") for k in PAGE], 3)[::-1, ::-1])
+    assert said(scanner, found) == [(k, "sure", i // 3 + 1, i % 3 + 1) for i, k in enumerate(PAGE)]
+    assert all(c.foil > folder.STAR for c in found)
+
+
+def test_small_print_that_cannot_be_read_is_a_question_not_a_guess(scanner):
+    found = scanner.scan(scan_cards.photo([scan_cards.draw(art, []) for art in (1, 3, 4, 6)], 2))
+    assert [(scanner.cat.describe(c.options[0].p)["name"], c.state, len(c.options)) for c in found] == [
+        ("Amber Falcon", "sure", 1), ("Cinder Path", "check", 2), ("Dusk Warden", "check", 2), ("Frost Lantern", "sure", 1)]
+
+
+def test_nothing_on_an_empty_table(scanner):
+    assert scanner.scan(scan_cards.photo([], 2)[:900]) == []
+
+
+@pytest.mark.parametrize("dense", [8, 4.5])
+def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense):
+    photo = scan_cards.photo([picture(k, "★") for k in PAGE], 3, dense=dense, seed=2)
+    browser = scan_cards.in_the_browser(photo, shelf[2], tmp_path)
+    if browser is None:
+        pytest.skip("Node.js is not installed")
+    here = scanner.scan(photo)
+    assert [(c.state, c.row, c.column, [o.p for o in c.options]) for c in here] == \
+        [(c["state"], c["row"], c["column"], [o["p"] for o in c["options"]]) for c in browser]
+    for mine, its in zip(here, browser):
+        assert mine.foil == pytest.approx(its["foil"], abs=0.05) and mine.lead == pytest.approx(its["lead"], abs=0.005)
+        assert [o.score for o in mine.options] == pytest.approx([o["score"] for o in its["options"]], abs=0.05)
+
+
+def test_a_folder_of_photos_becomes_a_list(shelf, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(pack, "build", lambda con, fresh=None, build=pack.build: build(con, shelf[1]))
+    for name, keys in (("page 10.png", PAGE[3:]), ("page 2.png", PAGE[:3])):
+        scan_cards.Image.fromarray(scan_cards.photo([picture(k) for k in keys], 3)).save(tmp_path / name)
+    (tmp_path / "notes.txt").write_text("not a photo")
+    out = tmp_path / "list.csv"
+    assert cli.main(["--db", str(shelf[0]), "scan", str(tmp_path), "--out", str(out), "--condition", "LP"]) == 0
+    rows = out.read_text(encoding="utf-8-sig").splitlines()
+    assert rows[0] == "Qty,Game,Name,Set,Number,Finish,Edition,Variant,SKU,Condition,Place"
+    assert [tuple(r.split(",")[3:5]) for r in rows[1:]] == [(s.upper(), n) for s, n in PAGE]
+    assert '"page 2, row 1, pocket 3"' in rows[3] and '"page 10, row 1, pocket 1"' in rows[4]
+    assert "6 cards" in capsys.readouterr().out
+    assert cli.main(["--db", str(shelf[0]), "list", str(out)]) == 0
