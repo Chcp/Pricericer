@@ -9,7 +9,8 @@ This is **Phase 1 (Foundation)** of the design in
 
 - a SQLite database with the proposed schema,
 - the MTG catalogue from [Scryfall bulk data](https://scryfall.com/docs/api/bulk-data) and the FaB
-  catalogue from [fab-cube](https://github.com/the-fab-cube/flesh-and-blood-cards),
+  catalogue from [fab-cube](https://github.com/the-fab-cube/flesh-and-blood-cards), plus the newest sets from the
+  draft of its next release (`DRAFT` in `pricer/catalog/fabcube.py` names the branch),
 - importers for the MTG Mate and Gameology buylist CSVs and the Good Games FaB sell-price sheet,
 - a matcher that maps each store listing to a catalogue SKU with a method and confidence,
 - a match report and a review queue for the rows the matcher is unsure about.

@@ -37,7 +37,8 @@ def cmd_catalogue(args) -> int:
         print("Loading FaB catalogue from fab-cube ...", flush=True)
         r = fabcube.update(con, args.cards_file if args.game == "fab" else None,
                            args.sets_file if args.game == "fab" else None)
-        print(f"  {r['printings']:,} printings of {r['cards']:,} cards, {r['sets']:,} sets")
+        print(f"  {r['printings']:,} printings of {r['cards']:,} cards, {r['sets']:,} sets"
+              + (f" ({r['draft']:,} printings from the draft list of new sets)" if r["draft"] else ""))
     return 0
 
 
