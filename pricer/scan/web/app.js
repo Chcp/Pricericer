@@ -273,10 +273,10 @@ export async function startAgain() {
 export async function load() {
   batch.info = await ask("load");
   view.loaded(batch.info);
-  const old = batch.cards.filter((c) => chosen(c) && c.made !== batch.info.made), printings = old.flatMap((c) => (c.done ? [chosen(c)] : c.options));
+  const old = batch.cards.filter((c) => c.made !== batch.info.made), printings = old.flatMap((c) => c.options);
   if (!old.length) return;
   const now = await ask("again", { list: printings });
-  printings.forEach((o, i) => Object.assign(o, now[i]));
+  printings.forEach((o, i) => Object.assign(o, now[i] ?? { p: -1 }));     // the place in the old catalogue may be another card's now
   for (const c of old) { c.made = batch.info.made; keep(c); }
   view.draw();
 }
