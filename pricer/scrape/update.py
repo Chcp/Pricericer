@@ -185,7 +185,7 @@ def update_stores(con: sqlite3.Connection, store_ids: Iterable[str] | None = Non
                 con.commit()                          # short transactions: the app can search meanwhile
             else:
                 res.products, res.listed, res.complete, res.problems = payload
-                res.retired = _retire(con, writer, ids, res)
+                res.retired = retire(con, writer, ids, res)
                 c = writer.finish("ok" if res.complete else "partial")
                 res.listings, res.new, res.changed = c["rows_seen"], c["rows_new"], c["rows_changed"]
                 results.append(res)
@@ -200,7 +200,7 @@ def update_stores(con: sqlite3.Connection, store_ids: Iterable[str] | None = Non
     return results
 
 
-def _retire(con: sqlite3.Connection, writer: ImportWriter, product_ids: set[str], res: Result) -> int:
+def retire(con: sqlite3.Connection, writer: ImportWriter, product_ids: set[str], res: Result) -> int:
     """Mark offers the store no longer has as out of stock (qty 0), so the search stops showing them.
 
     A full read retires everything it did not see. A partial read retires only products it did read (a finish or

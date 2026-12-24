@@ -68,11 +68,26 @@ class FabMatcher:
     def __init__(self, cat: Catalogue):
         self.cat = cat
 
+    def _by_tcgplayer(self, product: str, finish: str, info: dict):
+        """The one printing fab-cube gives this TCGplayer product, finish and edition, or None if it is not one."""
+        cands = [p for p in self.cat.by_tcgplayer.get(product, []) if finish in p.finishes]
+        edition = info["edition"]
+        if edition == "first" and not any(p.edition == "first" for p in cands):
+            edition = "alpha"                       # what the first two sets call their first print run
+        if edition and any(p.edition != "none" for p in cands):
+            cands = [p for p in cands if p.edition == edition]
+        if len(cands) > 1:
+            cands = [p for p in cands if set(p.tags) & STRONG == info["tags"] & STRONG]
+        return cands[0] if len(cands) == 1 else None
+
     def match(self, raw_title: str, raw_set_code: str | None = None, raw_set: str | None = None,
               raw_finish: str | None = None, raw_variant: str | None = None,
-              raw_collector_number: str | None = None, card_name: str | None = None) -> MatchResult:
+              raw_collector_number: str | None = None, card_name: str | None = None,
+              tcgplayer_id: str | None = None) -> MatchResult:
         info = parse_text(raw_finish, raw_variant, raw_title)
         finish = info["finish"] or "standard"
+        if tcgplayer_id and (exact := self._by_tcgplayer(tcgplayer_id, finish, info)):
+            return MatchResult(exact.printing_id, finish, "tcgplayer_id", 0.99, "", 1)
         number = None
         for src in (raw_collector_number, raw_set_code, raw_title):
             m = CARD_ID.search((src or "").upper())

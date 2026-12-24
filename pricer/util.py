@@ -11,7 +11,9 @@ import unicodedata
 import urllib.request
 from pathlib import Path
 
-USER_AGENT = "Pricer/0.1 (personal card price tool)"
+from pricer import __version__
+
+USER_AGENT = f"Pricer/{__version__} (personal card price tool)"
 
 _APOSTROPHES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u02bc": "'", "`": "'", "\u201c": '"', "\u201d": '"'})
 _LIGATURES = {"æ": "ae", "Æ": "ae", "œ": "oe", "ß": "ss"}

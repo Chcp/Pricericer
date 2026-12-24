@@ -77,6 +77,8 @@ def match_listings(con: sqlite3.Connection, site_id: str | None = None, game: st
                           raw_collector_number=r["raw_collector_number"])
             if r["game"] == "mtg":  # Flesh and Blood has no Multiverse IDs
                 kwargs["raw_multiverse_id"] = r["raw_multiverse_id"]
+            elif r["site_id"] == "tcgplayer":
+                kwargs["tcgplayer_id"] = r["site_product_id"]
             res = m.match(**kwargs)
         ensure_sku(con, res, r["game"])
         con.execute(
