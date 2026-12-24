@@ -129,6 +129,12 @@ def cmd_list(args) -> int:
     if args.out:
         cardlist.write_csv(lines, args.out)
         print(f"\nSaved {args.out}")
+    if args.post:
+        from pricer.salepost import sale_post
+
+        post = sale_post(lines)
+        Path(args.post).write_text(post.text + "\n", encoding="utf-8")
+        print("\n".join(["", f"Saved the sale post to {args.post}", *post.notes]))
     return 0
 
 
@@ -277,6 +283,7 @@ def build_parser() -> argparse.ArgumentParser:
     li = sub.add_parser("list", help="price a card list: a Moxfield, Fabrary or Pricer list in a text or CSV file")
     li.add_argument("file", help="the list, or - to read it from standard input")
     li.add_argument("--out", help="also write every card with its prices to this CSV file")
+    li.add_argument("--post", help="also write the list as a sale post for Facebook or a forum to this text file")
     li.add_argument("--any-printing", action="store_true", help="ignore set and number: the cheapest printing of each card")
     li.set_defaults(func=cmd_list)
 

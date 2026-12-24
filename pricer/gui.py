@@ -697,9 +697,10 @@ class PricerApp(tk.Tk):
         ttk.Button(bar, text="Open file", command=self.open_card_list).pack(side="left", padx=8)
         ttk.Button(bar, text="Clear", style="Ghost.TButton", command=self.clear_card_list).pack(side="left")
         self.any_printing = tk.BooleanVar(value=False)
-        ttk.Checkbutton(bar, text="Any printing (ignore set and number)", variable=self.any_printing,
+        ttk.Checkbutton(bar, text="Ignore set and number", variable=self.any_printing,
                         style="Plain.TCheckbutton").pack(side="left", padx=(12, 0))
-        self.list_outputs = [ttk.Button(bar, text="SAVE CSV", command=self.save_card_list, state="disabled"),
+        self.list_outputs = [ttk.Button(bar, text="SALE POST", command=self.open_sale_post, state="disabled"),
+                             ttk.Button(bar, text="SAVE CSV", command=self.save_card_list, state="disabled"),
                              ttk.Button(bar, text="COPY TABLE", command=self.copy_card_list, state="disabled")]
         for b in self.list_outputs:
             b.pack(side="right", padx=(8, 0))
@@ -823,6 +824,11 @@ class PricerApp(tk.Tk):
         self.clipboard_clear()
         self.clipboard_append(to_text(self.priced, "\t"))
         self.list_info.set("Copied. Paste it into Excel or Google Sheets, or back into this screen later.")
+
+    def open_sale_post(self) -> None:
+        from pricer.salepost import sale_post
+
+        SalePostWindow(self, sale_post(self.priced))
 
     def save_card_list(self) -> None:
         from pricer.cardlist import write_csv
@@ -1105,6 +1111,66 @@ def _sort_tree(t: ttk.Treeview, col: str) -> None:
         tags = [x for x in t.item(i, "tags") if x != "odd"]
         t.item(i, tags=tags + (["odd"] if n % 2 else []))
     t._sort_desc = {col: not desc}  # type: ignore[attr-defined]
+
+
+class SalePostWindow(tk.Toplevel):
+    """The card list as text for Facebook or a forum, to look over, change and copy."""
+
+    def __init__(self, app: PricerApp, post) -> None:
+        super().__init__(app)
+        self.app = app
+        self.title("Sale post")
+        self.geometry(f"{app.px(760)}x{app.px(640)}")
+        self.configure(bg=th.BG)
+        self.transient(app)
+        top = ttk.Frame(self, padding=(16, 14, 16, 0))
+        top.pack(fill="x")
+        ttk.Label(top, text="SALE POST", style="Section.TLabel").pack(anchor="w")
+        hint = "Each price is the lowest store sale price. Change anything you like, then copy it."
+        _wrapping(ttk.Label(top, text=hint, style="Muted.TLabel")).pack(fill="x", pady=(4, 0))
+        if post.notes:
+            _wrapping(ttk.Label(top, text="\n".join(post.notes), foreground=th.WARN)).pack(fill="x", pady=(6, 0))
+        bar = ttk.Frame(self, padding=(16, 4, 16, 14))
+        bar.pack(side="bottom", fill="x")                 # before the text, so it keeps its place in a small window
+        self.copy_button = ttk.Button(bar, text="COPY POST", style="Accent.TButton", command=self.copy)
+        self.copy_button.pack(side="left")
+        ttk.Button(bar, text="Save as text", command=self.save).pack(side="left", padx=8)
+        self.info = tk.StringVar()
+        ttk.Label(bar, textvariable=self.info, style="Muted.TLabel").pack(side="left", padx=6)
+        box = ttk.Frame(self, style="Panel.TFrame", padding=(10, 8))
+        box.pack(fill="both", expand=True, padx=16, pady=8)
+        self.t = tk.Text(box, height=3, width=20, wrap="word", undo=True, font=app.f["ui"], bg=th.PANEL, fg=th.TEXT,
+                         insertbackground=th.ACCENT, relief="flat", borderwidth=0, highlightthickness=0,
+                         selectbackground=th.ACCENT_DIM, padx=4, pady=2)
+        sb = ttk.Scrollbar(box, command=self.t.yview)
+        self.t.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.t.pack(side="left", fill="both", expand=True)
+        self.t.insert("1.0", post.text)
+        self.t.edit_reset()                               # Ctrl+Z stops at the finished post, not at an empty box
+        self.t.focus_set()
+        th.dark_title_bar(self)
+
+    def text(self) -> str:
+        return self.t.get("1.0", "end").strip()
+
+    def copy(self) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(self.text())
+        self.info.set("Copied. Paste it into your post.")
+
+    def save(self) -> None:
+        p = filedialog.asksaveasfilename(parent=self, title="Save the sale post", initialdir=str(self.app.ws / "reports"),
+                                         initialfile=f"sale_post_{time.strftime('%Y-%m-%d_%H%M')}.txt",
+                                         defaultextension=".txt", filetypes=[("Text files", "*.txt")])
+        if not p:
+            return
+        try:
+            Path(p).write_text(self.text() + "\n", encoding="utf-8")
+        except OSError as e:
+            messagebox.showerror(APP_TITLE, f"Could not save the file:\n\n{e}", parent=self)
+            return
+        self.info.set(f"Saved {Path(p).name}")
 
 
 class SkuPicker(tk.Toplevel):

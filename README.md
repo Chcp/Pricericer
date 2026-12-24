@@ -69,11 +69,30 @@ CSV too). Finish is `nonfoil`, `foil`, `etched`, `standard`, `rainbow`, `cold`, 
 The saved CSV is itself a Pricer list: paste it back later to price the same cards again.
 
 - A line that names no printing is priced as the cheapest one. Its bid is shown with a `?` and left out of the total,
-  because it depends on which printing you have. **Any printing** does this for the whole list.
+  because it depends on which printing you have. **Ignore set and number** does this for the whole list.
 - A name without a foil mark means the plain card. If nobody has one for sale, the cheapest foil is shown and the note says so.
 - A card with no near mint copy for sale shows its cheapest played or ungraded one, marked as such.
 - Quantities follow the stock and buy limits stores publish. Most publish neither, and are taken to have enough.
 - Bids are cash. The CSV also has the same store's credit price.
+
+**SALE POST** (or `--post post.txt`) turns the priced list into plain text for Facebook, a forum or a chat. Cards are grouped
+by foil and non-foil, then by treatment (showcase, borderless, extended art, Marvel ...), each with its set or card id,
+edition and lowest store price, with a subtotal per group and a total at the end:
+
+```
+FOR SALE: 3 cards, prices in AUD
+
+RAINBOW FOIL (1 card, $9.00)
+1x Spinal Crush (red) - WTR044 Unlimited - $9.00
+
+NON-FOIL (2 cards, $3.00)
+2x Spinal Crush (red) - WTR044 Unlimited - $1.50 each
+
+TOTAL: 3 cards, $12.00
+```
+
+The text can be changed before you copy it. Cards no store sells say "ask for price". Above the text it says which lines to
+check, such as those whose edition the list does not give: they are priced as the cheapest one.
 
 ## Store sale prices
 
