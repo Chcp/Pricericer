@@ -673,6 +673,18 @@ def to_text(lines: list[Line], delimiter: str = ",") -> str:
     return buf.getvalue()
 
 
+def table_text(cards: list[dict]) -> str:
+    """Cards known by their SKU as a Pricer list. Condition, place and offer are for the reader; `parse` passes them by."""
+    extra = [k for k in ("condition", "place", "offer") if any(c.get(k) for c in cards)]
+    buf = io.StringIO()
+    rows = csv.writer(buf, lineterminator="\n")
+    rows.writerow([*OUTPUT_HEADINGS[:9], *(k.capitalize() for k in extra)])
+    for c in cards:
+        rows.writerow([_cell(v) for v in (c["qty"], c["game"].upper(), c["name"], c["set"].upper(), c["number"], c["finish"], c["edition"],
+                                          c["variant"], c["sku"], *(c.get(k) or "" for k in extra))])
+    return buf.getvalue()
+
+
 def write_csv(lines: list[Line], path) -> None:
     with open(path, "w", encoding="utf-8-sig", newline="") as fh:     # the mark tells Excel it is UTF-8
         fh.write(to_text(lines).replace("\n", "\r\n"))

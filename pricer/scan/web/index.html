@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10151C">
+<title>Pricer scan</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<svg hidden>
+  <symbol id="tick" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><path d="M6.5 12.5l3.7 3.7 7.3-8"/></symbol>
+  <symbol id="ask" viewBox="0 0 24 24"><rect x="1.5" y="1.5" width="21" height="21" rx="4"/><path d="M8.6 9.2a3.4 3.4 0 1 1 4.9 3.1c-1 .5-1.5 1-1.5 2.1M12 17.6v.2"/></symbol>
+  <symbol id="dash" viewBox="0 0 24 24"><path class="plate" d="M12 .8L23.2 12 12 23.2.8 12z"/><path d="M8 12h8"/></symbol>
+  <symbol id="camera" viewBox="0 0 24 24"><path d="M3 7.5h4l1.6-2.5h6.8L17 7.5h4v11.5H3z"/><circle cx="12" cy="13" r="3.6"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></symbol>
+  <symbol id="open" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+</svg>
+
+<header>
+  <h1>Scan</h1>
+  <div id="jobs" class="choices" role="radiogroup" aria-label="What are you doing?"></div>
+  <button id="settings" class="plain" aria-label="Settings"><svg class="icon" aria-hidden="true"><use href="#more"/></svg></button>
+</header>
+
+<main>
+  <section id="stage" aria-label="Photo"></section>
+  <section id="cards" aria-label="Cards">
+    <div id="quick"></div>
+    <div id="list"></div>
+  </section>
+</main>
+
+<footer>
+  <div id="total"></div>
+  <button id="send" hidden>Send<span class="wide"> to Pricer</span></button>
+  <button id="choose"><span class="wide">Choose photos</span><span class="narrow">Photos</span></button>
+  <button id="take" class="main" hidden><svg class="icon" aria-hidden="true"><use href="#camera"/></svg><span>Take photo</span></button>
+</footer>
+
+<div id="note" role="status" hidden></div>
+<p id="say" class="unseen" aria-live="polite"></p>
+<dialog id="box" aria-labelledby="box-title"></dialog>
+<input id="files" type="file" accept="image/*" multiple hidden>
+<input id="shot" type="file" accept="image/*" capture="environment" hidden>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>
