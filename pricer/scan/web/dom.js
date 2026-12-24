@@ -27,13 +27,13 @@ export const icon = (name) => svg("svg", { class: `icon ${name}`, "aria-hidden":
 export function say(text) { $("say").textContent = text; }
 
 let hide = 0;
-/** A short note at the foot of the page, with at most one button. */
+/** A short note at the foot of the page, with at most one button. It stays while the pointer or the focus is on it. */
 export function note(text, button = null, act = null) {
-  const box = $("note");
+  const box = $("note"), wait = (ms) => { hide = setTimeout(() => { if (box.matches(":hover, :focus-within")) wait(2000); else box.hidden = true; }, ms); };
   clearTimeout(hide);
   box.replaceChildren(h("span", {}, text), button ? h("button", { onclick: () => { box.hidden = true; act(); } }, button) : "");
   box.hidden = false;
-  hide = setTimeout(() => { box.hidden = true; }, button ? 9000 : 5000);
+  wait(button ? 9000 : 5000);
 }
 
 /** A minus, a number and a plus. */
@@ -42,8 +42,20 @@ export function stepper(label, value, change, least = 1) {
   return h("span.stepper", { role: "group", "aria-label": label }, h("button", { type: "button", "aria-label": "One fewer", onclick: () => by(-1) }, "\u2212"), n, h("button", { type: "button", "aria-label": "One more", onclick: () => by(1) }, "+"));
 }
 
-/** A row of choices of which one is on. choices: [[value, text, note]]. */
+/** A row of choices of which one is on: [[value, text]]. One stop for the Tab key; the arrow keys go along it. */
 export function choices(label, list, value, change) {
-  return h("div.choices", { role: "radiogroup", "aria-label": label }, list.map(([v, text, more]) => h("button", {
-    type: "button", role: "radio", "aria-checked": String(v === value), onclick: () => change(v) }, text, more ? h("small", {}, more) : null)));
+  const buttons = list.map(([v, text]) => h("button", { type: "button", role: "radio", onclick: () => pick(v) }, text));
+  const mark = () => { const on = list.findIndex(([v]) => v === value); buttons.forEach((b, i) => { b.setAttribute("aria-checked", String(i === on)); b.tabIndex = i === Math.max(on, 0) ? 0 : -1; }); };
+  const pick = (v) => { value = v; mark(); change(v); };
+  const keys = (e) => {
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const at = (buttons.indexOf(e.target) + by + buttons.length) % buttons.length;
+    buttons[at].focus();
+    pick(list[at][0]);
+  };
+  mark();
+  return h("div.choices", { role: "radiogroup", "aria-label": label, onkeydown: keys }, buttons);
 }

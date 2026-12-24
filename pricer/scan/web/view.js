@@ -11,12 +11,17 @@ const JOBS = [["sell", "Selling"], ["buy", "Buying"], ["binder", "Binder"]];
 const MARKS = { sure: ["tick", "Sure"], check: ["ask", "To check"], unknown: ["dash", "Not recognised"] };
 const SHORT = { ...FINISH_NAMES, etched: "Etched", rainbow: "Rainbow", gold_cold: "Gold foil" };                // on a narrow chip
 const LEAST = 0.4;                                                        // the least share of a photo's width and height to show
+const STEP = 6;                                                           // groups to draw at once when the page opens
+const SLOW = 2500;                                                        // milliseconds after which the wait for the card list is explained
 const FEW = 4;                                                            // printings to offer straight in the list; more behind a button
 
-let shown = null, camera = null, phone = false, opened = null;
+let shown = null, camera = null, phone = false, opened = null, room = STEP;
 const pictures = new Map();                                               // a card's or photo's picture as an address
+const drawn = new Map();                                                  // the groups on the page: {stamp, box}
 
 const url = (row) => { if (!row.picture) return ""; if (!pictures.has(row.id)) pictures.set(row.id, URL.createObjectURL(row.picture)); return pictures.get(row.id); };
+/** Frees the pictures of cards and photos that are gone. If they come back they get a new address. */
+export const forget = (gone) => { for (const { id } of gone) { URL.revokeObjectURL(pictures.get(id)); pictures.delete(id); } };
 const small = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 const mark = (card) => MARKS[status(card, settings).mark];
 
@@ -125,15 +130,44 @@ const finder = (label, hint, pick) => {
 const priceRange = (o) => { const all = o.finishes.map((f) => o.prices[f].low).filter(Boolean); return all.length ? money(Math.min(...all)) + (Math.max(...all) > Math.min(...all) ? ` to ${money(Math.max(...all))}` : "") : "No price"; };
 
 export function draw() {
-  const list = $("list"), groups = [], typed = batch.cards.filter((c) => !c.photo);
-  for (const photo of [...batch.photos].reverse()) {                      // one card per photo, as from a webcam, needs no heading each
-    const cards = cardsOf(photo), alone = cards.length === 1 && chosen(cards[0]) && !photo.held && settings.mode !== "binder";
-    if (alone && groups.at(-1)?.alone) { groups.at(-1).photos.push(photo); groups.at(-1).cards.push(...cards); } else groups.push({ alone, photos: [photo], cards });
-  }
-  list.replaceChildren(...groups.map(group), typed.length ? h("section.group", { "aria-label": "Typed in" }, h("div.head", {}, h("h2", {}, "Typed in"), h("span.sum", {}, sum(typed))), rows(typed)) : "");
+  drawList();
   drawStage();
   drawTotals();
 }
+
+function drawList() {
+  const groups = [], typed = batch.cards.filter((c) => !c.photo), of = new Map();
+  for (const c of batch.cards) of.get(c.photo)?.push(c) ?? of.set(c.photo, [c]);
+  for (const photo of [...batch.photos].reverse()) {                      // one card per photo, as from a webcam, needs no heading each
+    const cards = of.get(photo.id) ?? [], alone = cards.length === 1 && chosen(cards[0]) && !photo.held && settings.mode !== "binder";
+    if (alone && groups.at(-1)?.alone) { groups.at(-1).photos.push(photo); groups.at(-1).cards.push(...cards); } else groups.push({ alone, photos: [photo], cards });
+  }
+  if (typed.length) groups.push({ photos: [], cards: typed });
+  place(groups.slice(0, room));
+  if (groups.length > room) { room += STEP; setTimeout(drawList); }       // a long batch from last time comes in steps, the newest first
+}
+
+/** Puts the groups on the page. One in which nothing changed stays as it is, so a long batch is as quick as a short one. */
+function place(groups) {
+  const list = $("list"), now = new Map();
+  let focus = null;
+  for (const g of groups) {
+    const key = g.photos.at(-1)?.id ?? "typed", old = drawn.get(key), parts = (box) => [...box.querySelectorAll("button, input, summary, .row")];
+    const stamp = JSON.stringify([settings, g.photos.map((p) => [titleOf(p), p.held, p.finish, p.condition, p.copies]), g.cards.map((c) => [c.id, c.pick, c.options.length, c.finish, c.condition, c.qty, c.done, c.made, c.id === opened])]);
+    const box = old?.stamp === stamp ? old.box : g.photos.length ? group(g) : typedIn(g);
+    if (old && box !== old.box && old.box.contains(document.activeElement)) { const at = parts(old.box).indexOf(document.activeElement); focus = () => parts(box)[at]?.focus({ preventScroll: true }); }
+    now.set(key, { stamp, box });
+  }
+  const boxes = [...now.values()].map((g) => g.box);
+  for (const box of [...list.children]) if (!boxes.includes(box)) box.remove();
+  let at = list.firstElementChild;
+  for (const box of boxes) if (box === at) at = at.nextElementSibling; else list.insertBefore(box, at);
+  drawn.clear();
+  for (const [key, g] of now) drawn.set(key, g);
+  focus?.();
+}
+
+const typedIn = ({ cards }) => h("section.group", { "aria-label": "Typed in" }, h("div.head", {}, h("h2", {}, "Typed in"), h("span.sum", {}, sum(cards))), rows(cards));
 
 const sum = (cards) => { const t = totals(cards, settings); return `${t.cards} ${t.cards === 1 ? "card" : "cards"}, ${money(settings.mode === "buy" ? t.offer : t.low)}`; };
 
@@ -148,20 +182,21 @@ function group({ photos, cards }) {
   const known = cards.filter(chosen), lost = cards.filter((c) => !chosen(c)), plain = known.length ? photo.finish === "plain" ? "plain" : "foil" : "";
   return h("section.group", { "aria-label": title },
     h("details.head", { open: photo.open, ontoggle: (e) => { photo.open = e.currentTarget.open; } },
-      h("summary", {}, thumb(photo), h("h2", {}, title), h("span.sum", {}, sum(cards)), icon("open")),
+      h("summary", { onclick: () => show(photo) }, thumb(photo), h("h2", {}, title), h("span.sum", {}, sum(cards)), icon("open")),
       h("div.whole", {},
         settings.mode === "binder" ? h("label", {}, "Name of this page", h("input", { value: photo.name, placeholder: title, onchange: (e) => all({ name: e.target.value.trim() }) })) : null,
-        h("div", {}, h("span.label", {}, "Finish of all"), choices(`Finish of all cards, ${title}`, [["plain", "Plain"], ["foil", "Foil"]], plain, (finish) => all({ finish }))),
+        h("div", {}, h("span.label", {}, "Finish of all"), choices(`Finish of all cards, ${title}`, [["plain", "Non-foil"], ["foil", "Foil"]], plain, (finish) => all({ finish }))),
         h("div", {}, h("span.label", {}, "Condition of all"), choices(`Condition of all cards, ${title}`, Object.entries(CONDITIONS).map(([k]) => [k, k]), photo.condition, (condition) => all({ condition }))),
         h("div", {}, h("span.label", {}, photos.length > 1 ? "Copies of each" : "Copies in each pocket"), stepper("Copies of each card", photo.copies, (copies) => all({ copies }))),
-        h("button.quiet", { onclick: () => removePhotos(photos) }, photos.length > 1 ? `Remove these ${photos.length} cards` : "Remove this photo"))),
+        h("div.acts", {}, photos.length > 1 ? null : h("button", { onclick: () => { show(photo); $("stage").scrollIntoView({ block: "nearest" }); } }, "Show this photo"),
+          h("button", { onclick: () => removePhotos(photos) }, photos.length > 1 ? `Remove these ${photos.length} cards` : "Remove this photo")))),
     lost.length ? h("div.lost", {}, h("p", {}, lost.length === 1 ? "One place without a name. Tap it to say what it is." : `${lost.length} places without a name. Tap one to say what it is.`),
       h("div.tiles", {}, lost.map((c) => h("button", { id: `tile-${c.id}`, "aria-label": `Not recognised, row ${c.row}, pocket ${c.column}`, onclick: () => openCard(c) }, h("img", { src: url(c), alt: "", width: 60, height: 84 }), icon("dash")))),
       h("button.quiet", { onclick: () => remove(lost) }, lost.length === 1 ? "Leave it out" : "Leave them all out"), lost.filter((c) => opened === c.id).map(row)) : null,
     rows(known));
 }
 
-const thumb = (photo) => h("button.thumb", { "aria-label": `Show ${titleOf(photo)}`, onclick: (e) => { e.preventDefault(); show(photo); $("stage").scrollIntoView({ block: "nearest" }); } }, h(`img.turn${photo.turn ?? 0}`, { src: url(photo), alt: "" }));
+const thumb = (photo) => h("span.thumb", {}, h(`img.turn${photo.turn ?? 0}`, { src: url(photo), alt: "" }));
 
 /** The cards in reading order; cheap ones fold away under a line that says what they come to. */
 function rows(cards) {
@@ -175,7 +210,7 @@ function row(card) {
   const turn = () => openCard(open ? null : card);
   if (c) li.append(
     h("button.face", { tabIndex: -1, "aria-hidden": "true", onclick: turn }, card.picture ? h("img", { src: url(card), alt: "", width: 60, height: 84 }) : h("span.blank"), icon(mark(card)[0])),
-    h("button.what", { "aria-expanded": String(open), "aria-label": `${mark(card)[1]}: ${c.name}, ${about(card)}. ${open ? "Close" : "Open"}`, onclick: turn }, h("span.name", {}, c.name), h("span.about", {}, about(card)), settings.mode === "binder" && card.row ? h("span.about", {}, `Row ${card.row}, pocket ${card.column}`) : null),
+    h("button.what", { "aria-expanded": String(open), onclick: turn }, h("span.unseen", {}, `${mark(card)[1]}: `), h("span.name", {}, c.name), h("span.about", {}, about(card)), settings.mode === "binder" && card.row ? h("span.about", {}, `Row ${card.row}, pocket ${card.column}`) : null),
     worth(card), chips(card));
   if (question && c && !(open && card.said?.state === "check")) li.append(questionFor(card, question));   // open, its printings carry the question
   if (open) li.append(editor(card));
@@ -197,8 +232,8 @@ function worth(card) {
 function chips(card) {
   const c = chosen(card), many = c.finishes.length > 1, order = Object.keys(CONDITIONS), next = (list, v) => list[(list.indexOf(v) + 1) % list.length];
   return h("div.chips", {},
-    many ? h("button", { "aria-label": `Finish: ${FINISH_NAMES[card.finish]}. Change`, onclick: () => change(card, { finish: next(c.finishes, card.finish) }) }, SHORT[card.finish]) : h("span.fixed", { title: FINISH_NAMES[card.finish] }, SHORT[card.finish]),
-    h("button", { "aria-label": `Condition: ${CONDITIONS[card.condition]}. Change`, onclick: () => change(card, { condition: next(order, card.condition) }) }, card.condition),
+    many ? h("button", { "aria-label": `${SHORT[card.finish]}. Change the finish`, onclick: () => change(card, { finish: next(c.finishes, card.finish) }) }, SHORT[card.finish]) : h("span.fixed", { title: FINISH_NAMES[card.finish] }, SHORT[card.finish]),
+    h("button", { "aria-label": `${card.condition}, ${small(CONDITIONS[card.condition])}. Change the condition`, onclick: () => change(card, { condition: next(order, card.condition) }) }, card.condition),
     stepper(`How many ${c.name}`, card.qty, (qty) => change(card, { qty })));
 }
 
@@ -239,7 +274,7 @@ function focusOn(card) {
   const li = $(`row-${card.id}`) ?? $(`tile-${card.id}`);
   if (!li) return;
   for (let e = li.parentElement; e; e = e.parentElement) if (e.tagName === "DETAILS") e.open = true;
-  li.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  li.scrollIntoView({ block: li.offsetHeight > innerHeight / 2 ? "start" : "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   li.focus({ preventScroll: true });
   document.querySelectorAll("#stage .now").forEach((e) => e.classList.remove("now"));
   $(`on-${card.id}`)?.classList.add("now");
@@ -284,7 +319,7 @@ export function drawCard(card) {
 export function drawTotals() {
   const cards = counted(), t = totals(cards, settings), buy = settings.mode === "buy", old = batch.info && (Date.now() - Date.parse(batch.info.prices)) / 864e5 > 14;
   const words = [`${t.cards} ${t.cards === 1 ? "card" : "cards"}${buy ? ` that sell from ${money(t.low)}` : ""}`, t.unpriced ? `${t.unpriced} without a price` : ""].filter(Boolean).join(", ");
-  $("total").replaceChildren(h("strong", {}, money(buy ? t.offer : t.low)), h("span", {}, cards.length ? words : batch.info ? `Prices from ${date(batch.info.prices)}${old ? ", over two weeks old" : ""}` : "Loading the card list"),
+  $("total").replaceChildren(h("strong", {}, money(buy ? t.offer : t.low)), h("span", {}, cards.length ? words : batch.info ? `Prices from ${date(batch.info.prices)}${old ? ", over two weeks old" : ""}` : performance.now() < SLOW ? "Loading the card list" : "Getting the latest prices ready. This takes a few seconds after a price update."),
     t.open ? h("button.quiet", { onclick: () => nextQuestion() }, `${t.open} to check`) : "");
   $("send").hidden = !cards.some(chosen);
 }
@@ -297,10 +332,6 @@ export function loaded(info) {
 
 export function failed(message) {
   $("stage").replaceChildren(h("div.empty", { role: "alert" }, h("p", {}, message), h("button", { onclick: () => location.reload() }, "Try again")));
-}
-
-function drawJobs() {
-  $("jobs").replaceChildren(...choices("What are you doing?", JOBS, settings.mode, (mode) => { saveSettings({ mode }); drawJobs(); draw(); }).childNodes);
 }
 
 function settingsBox() {
@@ -319,7 +350,8 @@ export function start(how) {
   ({ phone, camera } = how);
   $("quick").append(finder("Type a card", phone ? "Type a set and number, or a name" : "Type a card: WTR043, MH3 123 foil x2, or a name", type));
   $("settings").onclick = settingsBox;
-  drawJobs();
+  $("jobs").replaceWith(choices("What are you doing?", JOBS, settings.mode, (mode) => { saveSettings({ mode }); draw(); }));
+  setTimeout(drawTotals, SLOW);
   show(batch.photos.at(-1) ?? null);
   draw();
   addEventListener("keydown", (e) => { if (e.key === "/" && !/INPUT|TEXTAREA/.test(e.target.tagName)) { e.preventDefault(); $("quick").querySelector("input").focus(); } });

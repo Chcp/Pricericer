@@ -45,6 +45,7 @@ export function otherFinishes(card) {
 export function totals(cards, settings) {
   const t = { cards: 0, low: 0, offer: 0, open: 0, unpriced: 0 };
   for (const c of cards) {
+    if (!chosen(c)) { t.open++; continue; }                               // a place without a name is not a card yet
     t.cards += c.qty;
     t.low += c.qty * price(c).low;
     t.offer += c.qty * offer(c, settings);

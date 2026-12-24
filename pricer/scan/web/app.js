@@ -60,6 +60,7 @@ export function remove(cards) {
   batch.cards = batch.cards.filter((c) => !cards.includes(c));
   for (const c of cards) drop(c.id);
   view.draw();
+  view.forget(cards);
   const what = cards.length === 1 ? chosen(cards[0])?.name ?? "one place" : `${cards.length} cards`;
   note(`Removed ${what}`, "Undo", () => { batch.cards.push(...cards); cards.forEach(keep); view.draw(); });
 }
@@ -71,6 +72,7 @@ export function removePhotos(photos) {
   for (const x of [...photos, ...cards]) drop(x.id);
   view.show(batch.photos.at(-1) ?? null);
   view.draw();
+  view.forget([...photos, ...cards]);
   note(`Removed ${view.titleOf(...photos)}`, "Undo", () => { batch.photos.push(...photos); batch.photos.sort((a, b) => a.order - b.order); batch.cards.push(...cards); [...photos, ...cards].forEach(keep); view.show(photos.at(-1)); view.draw(); });
 }
 
@@ -229,6 +231,7 @@ export async function startAgain() {
   await dropAll();
   view.show(null);
   view.draw();
+  view.forget([...old.photos, ...old.cards]);
   note("New batch", "Undo", () => { Object.assign(batch, old); [...old.photos, ...old.cards].forEach(keep); view.show(old.photos.at(-1) ?? null); view.draw(); });
 }
 
