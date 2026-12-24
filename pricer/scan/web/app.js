@@ -1,13 +1,13 @@
 // The Scan page: photos in, a priced list out. This file holds the batch and what happens to it; view.js draws it.
 
-import { alsoAnswered, chosen, finishOf, line, money, price, report, seenBefore, status, table } from "./batch.js";
+import { STAR, alsoAnswered, chosen, finishOf, identity, line, money, price, report, seenBefore, status, table } from "./batch.js";
 import { Camera } from "./camera.js";
 import { $, note, say } from "./dom.js";
+import { join } from "./join.js";
 import { drop, dropAll, keep, kept, saveSettings, settings } from "./store.js";
 import * as view from "./view.js";
 
 const SHOWN = 1600;                                                       // pixels of the copy of a photo that stays on the page
-const STAR = 1;                                                           // how surely the foil star must be read to set the finish by itself
 
 export const batch = { photos: [], cards: [], info: null };
 
@@ -76,6 +76,35 @@ export function removePhotos(photos) {
   note(`Removed ${view.titleOf(...photos)}`, "Undo", () => { batch.photos.push(...photos); batch.photos.sort((a, b) => a.order - b.order); batch.cards.push(...cards); [...photos, ...cards].forEach(keep); view.show(photos.at(-1)); view.draw(); });
 }
 
+/** What a photo that repeats an earlier one shows better than that one. */
+export function joined(photo) {
+  const earlier = batch.photos.find((p) => p.id === photo.held.photo);
+  return { earlier, ...(earlier ? join(cardsOf(photo), earlier, cardsOf(earlier)) : { changes: [], better: 0 }) };
+}
+
+/** Takes what a repeated photo shows better over into the earlier one, which then stands for both. */
+export function improve(photo) {
+  const { earlier, changes, better } = joined(photo), was = changes.map(([c]) => [c, { ...c }]), changed = changes.map(([c]) => c);
+  for (const [c, what] of changes) { Object.assign(c, what); keep(c); }
+  const gone = cardsOf(photo);
+  batch.photos = batch.photos.filter((p) => p !== photo);
+  batch.cards = batch.cards.filter((c) => !gone.includes(c));
+  for (const x of [photo, ...gone]) drop(x.id);
+  view.forget([photo, ...gone, ...changed]);
+  view.show(earlier);
+  view.draw();
+  note(`Improved ${better} ${better === 1 ? "card" : "cards"} of ${view.titleOf(earlier)}`, "Undo", () => {
+    for (const [c, before] of was) Object.assign(c, before);
+    batch.photos.push(photo);
+    batch.photos.sort((a, b) => a.order - b.order);
+    batch.cards.push(...gone);
+    [photo, ...gone, ...changed].forEach(keep);
+    view.forget(changed);
+    view.show(photo);
+    view.draw();
+  });
+}
+
 /** Finish, condition and copies for whole photos; it is also how the next photo starts. */
 export function changePhotos(photos, what) {
   const { finish, condition, copies } = what;
@@ -83,7 +112,7 @@ export function changePhotos(photos, what) {
     Object.assign(photo, what);
     keep(photo);
     for (const c of cardsOf(photo)) {
-      if (finish && chosen(c)) c.finish = finishOf(chosen(c), finish);
+      if (finish) c.finish = chosen(c) ? finishOf(chosen(c), finish) : finish;
       if (condition) c.condition = condition;
       if (copies) c.qty = copies;
       keep(c);
@@ -148,9 +177,8 @@ function upright(cards) {
 
 /** Adds what the scanner found on a photo to the batch. */
 export function take(photo, found, ms) {
-  const identity = ({ game, name, set, number, edition, variant, score }) => ({ game, name, set, number, edition, variant, score });
   const cards = found.map((c, i) => ({
-    id: newId(), kind: "card", photo: photo.id, order: photo.order + i / 1e6, q: c.q, row: c.row, column: c.column, options: c.options, pick: c.state === "unknown" ? -1 : 0,
+    id: newId(), kind: "card", photo: photo.id, order: photo.order + (i + 1) / 1000, q: c.q, row: c.row, column: c.column, options: c.options, pick: c.state === "unknown" ? -1 : 0,
     finish: c.state === "unknown" ? photo.finish : finishOf(c.options[0], c.foil >= STAR ? "foil" : photo.finish), condition: photo.condition, qty: photo.copies, done: false, picture: c.picture,
     said: { state: c.state, by: c.by ?? "picture", ms: Math.round(ms / found.length), like: c.like, lead: c.lead, foil: c.foil, prices: batch.info.prices, options: c.options.slice(0, 5).map(identity) },
   }));

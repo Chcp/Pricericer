@@ -1,7 +1,7 @@
 // Draws the batch: the photo with its marks on the left (or on top), the cards with their prices beside it.
 
-import { ask, batch, cardsOf, change, changePhotos, choose, counted, photoOf, remove, removePhotos, saveList, saveTest, startAgain, type } from "./app.js";
-import { CONDITIONS, chosen, doubtful, folded, money, offer, otherFinishes, price, report, status, totals } from "./batch.js";
+import { ask, batch, cardsOf, change, changePhotos, choose, counted, improve, joined, photoOf, remove, removePhotos, saveList, saveTest, startAgain, type } from "./app.js";
+import { CONDITIONS, chosen, doubtful, folded, money, offer, otherFinishes, price, report, severalNames, status, totals } from "./batch.js";
 import { FINISH_NAMES } from "./data.js";
 import { $, choices, h, icon, say, stepper, svg } from "./dom.js";
 import { learn } from "./learn.js";
@@ -155,7 +155,7 @@ function place(groups) {
   let focus = null;
   for (const g of groups) {
     const key = g.photos.at(-1)?.id ?? "typed", old = drawn.get(key), parts = (box) => [...box.querySelectorAll("button, input, summary, .row")];
-    const stamp = JSON.stringify([settings, g.photos.map((p) => [titleOf(p), p.held, p.finish, p.condition, p.copies]), g.cards.map((c) => [c.id, c.pick, c.options.length, c.finish, c.condition, c.qty, c.done, c.made, c.id === opened])]);
+    const stamp = JSON.stringify([settings, g.photos.map((p) => [titleOf(p), p.held && [p.held, joined(p).better], p.finish, p.condition, p.copies]), g.cards.map((c) => [c.id, c.pick, c.options.length, c.finish, c.condition, c.qty, c.done, c.made, c.id === opened])]);
     const box = old?.stamp === stamp ? old.box : g.photos.length ? group(g) : typedIn(g);
     if (old && box !== old.box && old.box.contains(document.activeElement)) { const at = parts(old.box).indexOf(document.activeElement); focus = () => parts(box)[at]?.focus({ preventScroll: true }); }
     now.set(key, { stamp, box });
@@ -177,9 +177,10 @@ const sum = (cards) => { const t = totals(cards, settings); return `${t.cards} $
 function group({ photos, cards }) {
   const [photo] = photos, title = titleOf(...photos), all = (what) => changePhotos(photos, what);
   if (photo.held) {
-    const before = batch.photos.find((p) => p.id === photo.held.photo);
-    return h("section.group.held", { "aria-label": title }, h("div.head", {}, thumb(photo), h("h2", {}, title)), h("p", {}, `This looks like ${before ? titleOf(before) : "an earlier photo"} again: ${photo.held.same} of its ${cards.length} cards are the same.`),
-      h("div.acts", {}, h("button", { onclick: () => removePhotos(photos) }, "Leave it out"), h("button", { onclick: () => all({ held: null }) }, "Add it anyway")));
+    const { earlier, better } = joined(photo), first = earlier ? titleOf(earlier) : "an earlier photo";
+    return h("section.group.held", { "aria-label": title }, h("div.head", {}, thumb(photo), h("h2", {}, title)),
+      h("p", {}, `This looks like ${first} again: ${photo.held.same} of its ${cards.length} cards are the same.${better ? ` It can improve ${better === 1 ? "one card" : `${better} cards`} there.` : ""}`),
+      h("div.acts", {}, better ? h("button.main", { onclick: () => improve(photo) }, `Improve ${first}`) : null, h("button", { onclick: () => removePhotos(photos) }, "Leave it out"), h("button", { onclick: () => all({ held: null }) }, "Add it anyway")));
   }
   const known = cards.filter(chosen), lost = cards.filter((c) => !chosen(c)), plain = known.length ? photo.finish === "plain" ? "plain" : "foil" : "";
   return h("section.group", { "aria-label": title },
@@ -243,13 +244,13 @@ function chips(card) {
 function questionFor(card, { ask: question, from }) {
   const c = chosen(card), sureOf = !from, list = sureOf ? [c] : from.slice(0, FEW);
   if (!list.includes(c)) list.unshift(c);
-  return h("div.question", {}, h("p", {}, question), h("div.answers", {}, list.map((o) => h("button", { className: o === c ? "first" : "", onclick: () => choose(card, o) }, h("span", {}, ...(sureOf ? ["It is right"] : [pip(o), printingText(o)])), sureOf ? null : h("small", {}, priceRange(o)))),
+  return h("div.question", {}, h("p", {}, question), h("div.answers", {}, list.map((o) => h("button", { className: o === c ? "first" : "", onclick: () => choose(card, o) }, h("span", {}, ...(sureOf ? ["It is right"] : [pip(o), severalNames(card) ? `${o.name}, ${printingText(o)}` : printingText(o)])), sureOf ? null : h("small", {}, priceRange(o)))),
     card.options.length > list.length || sureOf ? h("button.quiet", { onclick: () => openCard(card) }, sureOf ? "Change it" : "Others") : null));
 }
 
 /** Everything about one card: its picture beside the shop picture, all printings, and a box to say it is another card. */
 function editor(card) {
-  const c = chosen(card), list = h("div.printings", {}), fill = (options) => list.replaceChildren(...options.map((o) => h("button", { "aria-pressed": String(o === c), onclick: () => choose(card, o) }, shop(o), h("span", {}, pip(o), h("b", {}, c ? printingText(o) : o.name), c ? null : ` ${printingText(o)}`), h("small", {}, priceRange(o)))));
+  const c = chosen(card), named = !c || severalNames(card), list = h("div.printings", {}), fill = (options) => list.replaceChildren(...options.map((o) => h("button", { "aria-pressed": String(o === c), onclick: () => choose(card, o) }, shop(o), h("span", {}, pip(o), h("b", {}, named ? o.name : printingText(o)), named ? ` ${printingText(o)}` : null), h("small", {}, priceRange(o)))));
   fill(card.options.slice(0, 12));
   return h("div.editor", {},
     h("div.compare", {}, card.picture ? h("figure", {}, h("img", { src: url(card), alt: "Your photo of the card" }), h("figcaption", {}, "Yours")) : null, c ? h("figure", {}, shop(c), h("figcaption", {}, printingText(c))) : null),

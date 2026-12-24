@@ -121,6 +121,8 @@ phone's own camera app takes the pictures. A photo can hold one card or fifty, i
 - For good results lay the cards flat, fill the frame and keep glare off the bottom left corner. The small print there tells
   reprints and editions apart; when it cannot be read, Pricer asks. A foil can only be told from a sharp photo of a Magic card
   (the star in its small print), so set the finish per photo or per card.
+- Where glare hides something, take a second photo of the same page from another side. The page notices the repeat, and
+  **Improve Photo 1** takes over the cards that the second photo shows better.
 
 **Typing.** `WTR043`, `mh3 123 f x2` or part of a name, then Enter. After that `124` is enough for the next card of the set.
 The scan page has the same box.

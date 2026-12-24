@@ -2,19 +2,29 @@
 //
 // A card: {id, kind: "card", photo, order, q, row, column, options: [printing], pick, finish, condition, qty, done, said, picture}
 // where a printing is what Catalogue.describe() returns, `pick` is the option chosen (-1: none) and `done` says that the
-// person has answered or corrected it. `said` is what the scanner said at first; it never changes.
+// person has answered or corrected it. `said` is what the scanner said; an answer does not change it.
 
 const DOUBT = 0.5;                                                        // a lowest price under this share of the next one may be a wrong match
 const GAP = 500;                                                          // cents: from here another finish or a look-alike is worth a mention
 const LEVEL = 1.5;                                                        // printings this close in the scanner's score look the same to it
 const AGAIN = 0.7;                                                        // a page with this share of its cards on an earlier photo is that page again
 const NOTHING = { low: 0, next: 0, bid: 0, stores: 0 };
+export const STAR = 1;                                                   // how surely the foil star must be read to set the finish by itself
 
 export const CONDITIONS = { NM: "Near mint", LP: "Lightly played", MP: "Moderately played", HP: "Heavily played", DMG: "Damaged" };
 
 const PLAIN = ["nonfoil", "standard"];
 
 export const chosen = (card) => card.options[card.pick];
+
+/** What two photos of a card agree on, even if its printing is still a question: its name, and its colour if it comes in several. */
+export const seen = (card) => { const { name, colour } = chosen(card); return `${name} ${colour ?? ""}`; };
+
+/** What is written down about a printing that the scanner suggested. */
+export const identity = ({ game, name, set, number, edition, variant, score }) => ({ game, name, set, number, edition, variant, score });
+
+/** Whether a card's options are different cards, not just printings of one. */
+export const severalNames = ({ options }) => options.some((o) => o.name !== options[0].name);
 
 /** The finish to start from: the one asked for if the printing has it, else the closest ("plain" or "foil"), else its first. */
 export function finishOf(printing, want) {
@@ -43,7 +53,7 @@ const TELLS = [
 export function status(card, { look }) {
   if (!chosen(card)) return { mark: "unknown", ask: card.options.length ? "Is it one of these?" : "Type its number or name" };
   if (card.done) return { mark: "sure" };
-  if (card.said?.state === "check") return { mark: "check", ask: "Which printing is it?", from: card.options };
+  if (card.said?.state === "check") return { mark: "check", ask: severalNames(card) ? "Which card is it?" : card.options.length > 1 ? "Which printing is it?" : "Is it this one?", from: card.options };
   const same = twins(card);
   if (same.length) return { mark: "check", ask: `Same number, another price. ${TELLS.filter(([is]) => same.some(is)).map(([, how]) => how).join(" ") || "Which one is it?"}`, from: same };
   if (look && price(card).low >= look * 100) return { mark: "check", ask: `Over A$${look}, so have a second look` };
@@ -86,15 +96,15 @@ export function alsoAnswered(cards, card, settings) {
   return out;
 }
 
-/** The earlier photo that shows the same cards, if there is one: {photo, same}. */
+/** The earlier photo that shows the same cards, if there is one: {photo, same}. Glare may have hidden most names on it, but not the places of the cards. */
 export function seenBefore(fresh, cards) {
-  const names = (list) => list.map((c) => (chosen(c) ? `${chosen(c).name} ${chosen(c).set} ${chosen(c).number}` : "")).filter(Boolean), mine = names(fresh);
+  const names = (list) => list.filter(chosen).map(seen), mine = names(fresh);
   if (mine.length < 3) return null;                                       // two copies of one card are nothing unusual
   const photos = new Map();
   for (const c of cards) photos.set(c.photo, [...(photos.get(c.photo) ?? []), c]);
   for (const [photo, list] of photos) {
-    const left = names(list), same = mine.filter((n) => { const i = left.indexOf(n); if (i < 0) return false; left.splice(i, 1); return true; }).length;
-    if (same >= AGAIN * mine.length) return { photo, same };
+    const theirs = names(list), left = [...theirs], same = mine.filter((n) => { const i = left.indexOf(n); if (i < 0) return false; left.splice(i, 1); return true; }).length;
+    if (same >= AGAIN * mine.length || same > 2 && same >= AGAIN * theirs.length && list.length >= AGAIN * fresh.length) return { photo, same };
   }
   return null;
 }

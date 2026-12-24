@@ -277,7 +277,7 @@ def test_qr_code():
 
 @pytest.mark.skipif(not NODE, reason="Node.js is not installed")
 def test_the_rules_of_a_batch_on_the_page():
-    run = subprocess.run([NODE, str(Path(__file__).with_name("scan_batch.mjs")), str(Path(quick.__file__).parent / "web" / "batch.js")],
+    run = subprocess.run([NODE, str(Path(__file__).with_name("scan_batch.mjs")), str(Path(quick.__file__).parent / "web")],
                          capture_output=True, encoding="utf-8", timeout=60)
     assert run.returncode == 0, run.stderr
 

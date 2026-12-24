@@ -1,9 +1,10 @@
-// Checks the rules of the scan page's batch without a browser: node scan_batch.mjs <pricer/scan/web/batch.js>
+// Checks the rules of the scan page's batch without a browser: node scan_batch.mjs <pricer/scan/web>
 
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
-const { alsoAnswered, chosen, doubtful, finishOf, folded, line, offer, otherFinishes, report, seenBefore, status, table, totals, twins } = await import(pathToFileURL(process.argv[2]));
+const { alsoAnswered, chosen, doubtful, finishOf, folded, line, offer, otherFinishes, report, seenBefore, status, table, totals, twins } = await import(pathToFileURL(`${process.argv[2]}/batch.js`));
+const { join } = await import(pathToFileURL(`${process.argv[2]}/join.js`));
 
 const cost = (low, next = 0, bid = 0) => ({ low, next, bid, stores: low ? 1 : 0 });
 const printing = (set, number, low, more = {}) => ({
@@ -13,6 +14,17 @@ const printing = (set, number, low, more = {}) => ({
 let made = 0;
 const card = (options, state = "sure", more = {}) => ({ id: `c${++made}`, photo: "one", options, pick: 0, finish: "nonfoil", condition: "NM", qty: 1, done: false, row: 1, column: made, said: { state, options }, ...more });
 const settings = { mode: "sell", look: 20, fold: 1, share: 60 };
+
+/** A page of 3 by 3 cards named A to I. On the second photo it lies on its side, a little further away, with its cards in another order. */
+const page = (photo, change = {}) => {
+  const cards = [..."ABCDEFGHI"].map((name, i) => {
+    const x = 0.1 + (i % 3) * 0.3, y = 0.1 + Math.floor(i / 3) * 0.3, q = [[x, y], [x + 0.2, y], [x + 0.2, y + 0.25], [x, y + 0.25]], one = printing("a", String(i), 100, { name });
+    return card([one], "sure", { photo, order: i, q: photo === "one" ? q : q.map(([u, v]) => [0.9 - 0.8 * v, 0.1 + 0.7 * u]), finish: "nonfoil", ...change[name]?.(one) });
+  });
+  return photo === "one" ? cards : cards.reverse();
+};
+const asks = (...options) => () => ({ options, said: { state: "check", options } }), lost = () => ({ options: [], pick: -1, said: { state: "unknown", options: [] } });
+const first = { id: "one", finish: "plain", condition: "LP", copies: 2 };
 
 const rules = {
   "a reprint with the same small print is a question only when its price is another"() {
@@ -30,7 +42,7 @@ const rules = {
   },
   "a card asks for its printing, or for a second look when it is dear"() {
     const cheap = printing("exo", "95", 300), dear = printing("lea", "1", 2500);
-    assert.deepEqual(status(card([cheap], "check"), settings), { mark: "check", ask: "Which printing is it?", from: [cheap] });
+    assert.deepEqual(status(card([cheap], "check"), settings), { mark: "check", ask: "Is it this one?", from: [cheap] });
     assert.deepEqual(Object.keys(status(card([dear]), settings)), ["mark", "ask"]);
     assert.equal(status(card([dear]), { ...settings, look: 0 }).mark, "sure");
     assert.equal(status(card([dear], "unknown", { pick: -1 }), settings).mark, "unknown");
@@ -57,6 +69,46 @@ const rules = {
     assert.deepEqual(seenBefore(page("two"), page("one")), { photo: "one", same: 4 });
     assert.equal(seenBefore(page("two").slice(0, 2), page("one")), null);
     assert.equal(seenBefore(page("two"), page("one").slice(0, 2)), null);
+  },
+  "pages of the same cards in another colour are not the same page"() {
+    const blue = (photo, colour) => ["1", "2", "3"].map((n) => card([printing("a", n, 100, { colour })], "check", { photo }));
+    assert.equal(seenBefore(blue("two", "blue"), blue("one", "red")), null);
+    assert.deepEqual(seenBefore(blue("two", "red"), blue("one", "red")), { photo: "one", same: 3 });
+  },
+  "a page is known again when glare hid most of it the first time"() {
+    const glare = Object.fromEntries([..."ABCDEF"].map((name) => [name, lost]));
+    assert.deepEqual(seenBefore(page("two"), page("one", glare)), { photo: "one", same: 3 });
+    assert.equal(join(page("two"), first, page("one", glare)).better, 6);
+    assert.equal(seenBefore(page("two"), page("one").slice(0, 3)), null);              // a photo of three of the cards
+  },
+  "a second photo fills in what the first left open"() {
+    const other = printing("b", "7", 900, { name: "B" }), old = page("one", { B: (o) => asks(other, o)(), C: lost, D: (o) => ({ ...asks(other, o)(), done: true }) }), fresh = page("two", { A: lost, C: (o) => ({ ...asks(o, other)(), picture: "clear" }) });
+    const { changes, better } = join(fresh, first, old);
+    assert.equal(better, 2);
+    assert.deepEqual(changes.map(([c, { options, pick, said }]) => [old.indexOf(c), options[pick].name, options[pick].number, said.state]), [[2, "C", "2", "check"], [1, "B", "1", "sure"]]);
+    assert.equal(changes[0][1].picture, "clear");
+  },
+  "two photos that contradict each other make a question"() {
+    const wrong = printing("z", "9", 5000, { name: "Z" }), { changes: [[c, what]], better } = join(page("two"), first, page("one", { E: () => ({ options: [wrong], said: { state: "sure", options: [wrong] } }) }));
+    assert.deepEqual([better, what.options.map((o) => o.name), what.said.state], [1, ["Z", "E"], "check"]);
+    assert.deepEqual(status({ ...c, ...what }, settings).ask, "Which card is it?");
+    const [list, original] = ["plst", "a"].map((set) => printing(set, "4", 100, { name: "E", print: "a 4" }));
+    assert.equal(join(page("two", { E: () => ({ options: [list] }) }), first, page("one", { E: () => ({ options: [original] }) })).changes.length, 0);       // the same small print
+  },
+  "two photos that both ask put the printing first that suits both"() {
+    const [x, y, z] = ["x", "y", "z"].map((set) => (score) => printing(set, "1", 100, { name: "B", score }));
+    const { changes: [[, what]], better } = join(page("two", { B: asks(z(9), y(8.5)) }), first, page("one", { B: asks(x(10), y(9.5), z(7)) }));
+    assert.deepEqual([better, what.pick, what.options.map((o) => [o.set, o.score])], [0, 0, [["y", 9], ["x", 9.25], ["z", 8]].sort((a, b) => b[1] - a[1])]);
+  },
+  "a card that only the second photo shows joins the first"() {
+    const { changes: [[c, what]], better } = join(page("two"), first, page("one").slice(0, 8));
+    assert.deepEqual([better, chosen(c).name, what.photo, what.condition, what.qty, what.finish, what.order > 7], [1, "I", "one", "LP", 2, "nonfoil", true]);
+    assert.deepEqual(what.q.map((p) => p.map((v) => +v.toFixed(3))), [[0.7, 0.7], [0.9, 0.7], [0.9, 0.95], [0.7, 0.95]]);
+  },
+  "photos whose cards lie in other places are not joined"() {
+    const moved = page("two"), places = moved.map((c) => c.q);
+    moved.forEach((c, i) => { c.q = places[(i * 4) % 9]; });
+    assert.deepEqual(join(moved, first, page("one", { C: lost })), { changes: [], better: 0 });
   },
   "the test report counts a question as a question"() {
     const pair = [printing("exo", "95", 1200), printing("plst", "EXO-95", 300, { print: "exo 95" })], one = [printing("a", "1", 100)];
