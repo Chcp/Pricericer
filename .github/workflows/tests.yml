@@ -38,18 +38,3 @@ jobs:
         shell: powershell
       - run: packaging\check_exe.ps1
         shell: powershell
-      - name: Open the scan page from the program (once, to be removed)
-        shell: powershell
-        run: |
-          $env:PRICER_HOME = "$env:RUNNER_TEMP\home"; $env:PRICER_WORKSPACE = $env:PRICER_HOME; New-Item -ItemType Directory $env:PRICER_HOME | Out-Null
-          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-          Add-Type -Name Mouse -Namespace One -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'
-          function Click($x, $y) { [void][One.Mouse]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 400; [One.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100; [One.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1 }
-          function Shot($name) {
-            $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object Drawing.Bitmap $b.Width, $b.Height
-            [Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size); $s = New-Object IO.MemoryStream; $m.Save($s, [Drawing.Imaging.ImageFormat]::Jpeg)
-            $t = [Convert]::ToBase64String($s.ToArray()); for ($i = 0; $i -lt $t.Length; $i += 4000) { Write-Host "$name $($t.Substring($i, [Math]::Min(4000, $t.Length - $i)))" }
-          }
-          $app = Start-Process dist\Pricer.exe -PassThru; Start-Sleep 8; $keys = New-Object -ComObject WScript.Shell
-          [void]$keys.AppActivate("Pricer"); Start-Sleep 1; $keys.SendKeys("^3"); Start-Sleep 1; Click 183 401; Start-Sleep 3; Shot "SHOT1"
-          & taskkill /PID $app.Id /T /F | Out-Null
