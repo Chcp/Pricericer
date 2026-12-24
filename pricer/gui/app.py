@@ -7,7 +7,6 @@ import queue
 import sqlite3
 import sys
 import threading
-import time
 import tkinter as tk
 import traceback
 from pathlib import Path
@@ -17,11 +16,14 @@ from pricer import __version__ as VERSION, db, schedule
 from pricer.gui import jobs, theme as th
 from pricer.gui.common import APP_TITLE, load_settings, open_path, save_settings, workspace
 from pricer.gui.list_tab import ListTab
-from pricer.gui.queries import db_counts
+from pricer.gui.queries import db_counts, freshness
 from pricer.gui.review_tab import ReviewTab
 from pricer.gui.search_tab import SearchTab
 from pricer.gui.update_tab import UpdateTab
 from pricer.gui.widgets import ColumnSizer
+
+JOB_NAMES = {"stores": "Store price update", "refresh": "Full refresh", "import": "Import and match",
+             "rematch": "Re-match and report"}
 
 
 def opening_place(screen_w: int, screen_h: int, scale: float, need: int) -> tuple[int, int, int, int]:
@@ -39,7 +41,7 @@ def opening_place(screen_w: int, screen_h: int, scale: float, need: int) -> tupl
 class PricerApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title(f"{APP_TITLE}  |  Market Terminal")
+        self.title(APP_TITLE)
         self.ws = workspace()
         self.db_path = db.default_db_path()
         db.connect(self.db_path).close()  # create/upgrade the schema once; later GUI reads use init=False
@@ -56,22 +58,22 @@ class PricerApp(tk.Tk):
         self._build_scale_bar()
         self.status = tk.StringVar()  # packed before the tabs so it keeps its place at any scale
         ttk.Label(self, textvariable=self.status, style="Status.TLabel", anchor="w").pack(side="bottom", fill="x",
-                                                                                          pady=(10, 0))
+                                                                                          pady=(self.px(10), 0))
         self.nb = ttk.Notebook(self)
-        self.nb.pack(fill="both", expand=True, padx=14, pady=(10, 0))
+        self.nb.pack(fill="both", expand=True, padx=self.px(14), pady=(self.px(10), 0))
         self.search_tab = SearchTab(self, self.nb)
         self.list_tab = ListTab(self, self.nb)
         self.update_tab = UpdateTab(self, self.nb)
         self.review_tab = ReviewTab(self, self.nb)
+        self._bind_shortcuts()
 
-        self.status.set(f"DB  {self.db_path}     WORKSPACE  {self.ws}     v{VERSION}")
+        self.status.set(f"Database  {self.db_path}     Folder  {self.ws}     Pricer {VERSION}")
         self.refresh_status()
         self._place_window()
         th.dark_title_bar(self)
         if self.settings.get("show_scale_bar"):
             self.toggle_scale_bar(True)
         self.after(100, self._drain_queue)
-        self._tick()
 
     def px(self, n: int) -> int:
         """A size given for a display at 100%, in this display's pixels."""
@@ -94,10 +96,9 @@ class PricerApp(tk.Tk):
 
     # ----------------------------------------------------------------- main menu and scaling bar
     def _build_menu(self) -> None:
-        strip = ttk.Frame(self, style="Menu.TFrame", padding=(6, 2))
+        strip = ttk.Frame(self, style="Menu.TFrame", padding=(self.px(6), self.px(2)))
         strip.pack(fill="x")
-        menu_opts = dict(tearoff=0, bg=th.PANEL_2, fg=th.TEXT, activebackground=th.ACCENT_DIM,
-                         activeforeground=th.ACCENT, selectcolor=th.ACCENT, bd=0, font=self.f["ui"])
+        menu_opts = th.menu_options(self.f)
 
         file_btn = ttk.Menubutton(strip, text="File", style="Menu.TMenubutton")
         fm = tk.Menu(file_btn, **menu_opts)
@@ -129,19 +130,20 @@ class PricerApp(tk.Tk):
         self.bind_all("<Control-0>", lambda _e: self.set_ui_scale(1.0))
 
     def _build_scale_bar(self) -> None:
-        bar = ttk.Frame(self, style="Bar.TFrame", padding=(18, 6))
-        ttk.Label(bar, text="INTERFACE SCALE", style="PanelSection.TLabel").pack(side="left", padx=(0, 12))
-        ttk.Button(bar, text="−", width=3, command=lambda: self.set_ui_scale(self.scale - 0.1)).pack(side="left")
+        bar = ttk.Frame(self, style="Bar.TFrame", padding=(self.px(18), self.px(6)))
+        ttk.Label(bar, text="Interface scale", style="PanelSection.TLabel").pack(side="left", padx=(0, self.px(12)))
+        ttk.Button(bar, text="\u2212", width=3, command=lambda: self.set_ui_scale(self.scale - 0.1)).pack(side="left")
         self.scale_var = tk.DoubleVar(value=self.scale * 100)
         sl = ttk.Scale(bar, from_=th.MIN_SCALE * 100, to=th.MAX_SCALE * 100, variable=self.scale_var,
-                       orient="horizontal", length=260)
-        sl.pack(side="left", padx=8)
+                       orient="horizontal", length=self.px(260))
+        sl.pack(side="left", padx=self.px(8))
         sl.bind("<ButtonRelease-1>", lambda _e: self.set_ui_scale(self.scale_var.get() / 100))
         ttk.Button(bar, text="+", width=3, command=lambda: self.set_ui_scale(self.scale + 0.1)).pack(side="left")
         self.scale_text = tk.StringVar()
-        ttk.Label(bar, textvariable=self.scale_text, style="Clock.TLabel", width=6).pack(side="left", padx=(12, 0))
+        ttk.Label(bar, textvariable=self.scale_text, style="Value.TLabel", width=6).pack(side="left",
+                                                                                         padx=(self.px(12), 0))
         ttk.Button(bar, text="Reset", style="Ghost.TButton", command=lambda: self.set_ui_scale(1.0)).pack(side="left")
-        ttk.Button(bar, text="✕", style="Ghost.TButton", width=3,
+        ttk.Button(bar, text="\u2715", style="Ghost.TButton", width=3,
                    command=lambda: self.toggle_scale_bar(False)).pack(side="right")
         self.scale_bar = bar
         self.scale_text.set(f"{round(self.scale * 100)}%")
@@ -170,58 +172,45 @@ class PricerApp(tk.Tk):
         for sizer in self.sizers.values():
             sizer.reset()
 
-    # ----------------------------------------------------------------- header: wordmark, KPIs, state, clock
+    def _bind_shortcuts(self) -> None:
+        """Keys for the main window; a dialog's own keys are left alone."""
+        for key in ("<Control-f>", "<Control-F>"):
+            self.bind(key, lambda _e: self.search_tab.focus_entry())
+        for n in range(4):
+            self.bind(f"<Control-Key-{n + 1}>", lambda _e, n=n: self.nb.select(n))
+
+    # ----------------------------------------------------------------- header: name, state, how fresh the prices are
     def _build_header(self) -> None:
-        bar = self.header = ttk.Frame(self, style="Bar.TFrame", padding=(18, 12))
+        bar = self.header = ttk.Frame(self, style="Bar.TFrame", padding=(self.px(18), self.px(10)))
         bar.pack(fill="x")
-        brand = ttk.Frame(bar, style="Bar.TFrame")
-        brand.pack(side="left", padx=(0, 28))
-        ttk.Label(brand, text="PRICER", style="Wordmark.TLabel").pack(anchor="w")
-        ttk.Label(brand, text="AU CARD MARKET TERMINAL", style="Sub.TLabel").pack(anchor="w")
-
-        # Packed before the figures, so a narrow window cuts off a figure and not the clock.
+        # Packed first, so a narrow window cuts off the subtitle and not the state.
         right = ttk.Frame(bar, style="Bar.TFrame")
-        right.pack(side="right")
-        self.clock = tk.StringVar()
-        ttk.Label(right, textvariable=self.clock, style="Clock.TLabel").pack(anchor="e")
-        self.state_var = tk.StringVar(value="\u25cf  READY")
+        right.pack(side="right", anchor="n")
+        self.state_var = tk.StringVar(value="\u25cf Ready")
         self.state_lab = ttk.Label(right, textvariable=self.state_var, style="Live.TLabel")
-        self.state_lab.pack(anchor="e", pady=(4, 0))
-
-        self.kpi: dict[str, tuple[tk.StringVar, ttk.Label]] = {}
-        for key, label in (("printings", "CATALOGUE"), ("listings", "STORE LISTINGS"),
-                           ("rate", "MATCH RATE"), ("review", "REVIEW QUEUE")):
-            ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=(0, 18))
-            tile = ttk.Frame(bar, style="Bar.TFrame")
-            tile.pack(side="left", padx=(0, 22))
-            ttk.Label(tile, text=label, style="KpiLabel.TLabel").pack(anchor="w")
-            v = tk.StringVar(value="--")
-            lab = ttk.Label(tile, textvariable=v, style="KpiValue.TLabel")
-            lab.pack(anchor="w")
-            self.kpi[key] = (v, lab)
+        self.state_lab.pack(anchor="e")
+        self.fresh_var = tk.StringVar()
+        ttk.Label(right, textvariable=self.fresh_var, style="Sub.TLabel").pack(anchor="e", pady=(self.px(4), 0))
+        brand = ttk.Frame(bar, style="Bar.TFrame")
+        brand.pack(side="left", padx=(0, self.px(28)))
+        ttk.Label(brand, text="PRICER", style="Wordmark.TLabel").pack(anchor="w")
+        ttk.Label(brand, text="Australian MTG and FaB card prices", style="Sub.TLabel").pack(anchor="w")
 
         # Thin activity line under the header: an empty hairline when idle, a moving accent while updating.
         self.progress = ttk.Progressbar(self, mode="determinate", value=0, style="Horizontal.TProgressbar")
         self.progress.pack(fill="x")
 
-    def _tick(self) -> None:
-        self.clock.set(time.strftime("%a %d %b  %H:%M:%S").upper())
-        self.after(1000, self._tick)
-
     def refresh_status(self) -> None:
         try:
             con = self.read_con()
-            c = db_counts(con)
+            counts, line = db_counts(con), freshness(con)
             con.close()
         except Exception:  # database busy: keep the last figures
             return
-        self.kpi["printings"][0].set(f"{c['printings']:,}")
-        self.kpi["listings"][0].set(f"{c['listings']:,}")
-        rate = c["matched"] / c["listings"] * 100 if c["listings"] else 0.0
-        self.kpi["rate"][0].set(f"{rate:.1f}%" if c["listings"] else "--")
-        self.kpi["rate"][1].configure(style="KpiUp.TLabel" if rate >= 95 else "KpiValue.TLabel")
-        self.kpi["review"][0].set(f"{c['review']:,}")
-        self.kpi["review"][1].configure(style="KpiWarn.TLabel" if c["review"] else "KpiValue.TLabel")
+        self.fresh_var.set(line)
+        self.update_tab.show_counts(counts)
+        review = counts["review"]
+        self.nb.tab(self.review_tab, text=f"Review ({review:,})" if review else "Review")
 
     # ----------------------------------------------------------------- jobs (worker thread)
     def run_job(self, kind: str) -> None:
@@ -245,7 +234,7 @@ class PricerApp(tk.Tk):
                     return
                 download = set(empty)
         self._set_busy(True)
-        self.update_tab.log(f"{kind.upper()} started\n", "head")
+        self.update_tab.log(f"{JOB_NAMES[kind]} started\n", "head")
         threading.Thread(target=self._job, args=(kind, files, download), daemon=True).start()
 
     def _empty_catalogues(self) -> list[str]:
@@ -275,7 +264,7 @@ class PricerApp(tk.Tk):
                     self.update_tab.log(payload)
                 elif kind == "done":
                     self._set_busy(False)
-                    self.update_tab.log(f"{payload.upper()} complete\n", "head")
+                    self.update_tab.log(f"{JOB_NAMES[payload]} complete\n", "head")
                     self.refresh_status()
                     self.update_tab.stores_info.set(self.update_tab.last_store_update())
                     self.review_tab.load()
@@ -299,12 +288,12 @@ class PricerApp(tk.Tk):
         if busy:
             self.progress.configure(mode="indeterminate")
             self.progress.start(10)
-            self.state_var.set("\u25cf  UPDATING")
+            self.state_var.set("\u25cf Updating\u2026")
             self.state_lab.configure(style="Busy.TLabel")
         else:
             self.progress.stop()
             self.progress.configure(mode="determinate", value=0)
-            self.state_var.set("\u25cf  READY")
+            self.state_var.set("\u25cf Ready")
             self.state_lab.configure(style="Live.TLabel")
 
 

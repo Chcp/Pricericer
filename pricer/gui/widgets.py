@@ -27,11 +27,19 @@ def place_over(window: tk.Toplevel, parent: tk.Misc, width: int, height: int) ->
     window.geometry(f"{width}x{height}+{max(0, min(x, room_w - width))}+{max(0, min(y, room_h - height))}")
 
 
-def panel(parent, title: str, **pack) -> ttk.Frame:
-    """A titled box. Returns the frame to put things in."""
-    outer = ttk.Frame(parent, style="Panel.TFrame", padding=(14, 10, 14, 12))
+def panel(parent, title: str, tools=(), **pack) -> ttk.Frame:
+    """A titled box. Returns the frame to put things in.
+
+    tools: (text, command) of the small buttons at the right of the title.
+    """
+    k = th.display_scale(parent)
+    outer = ttk.Frame(parent, style="Panel.TFrame", padding=[round(n * k) for n in (14, 10, 14, 12)])
     outer.pack(**pack)
-    ttk.Label(outer, text=title.upper(), style="PanelSection.TLabel").pack(anchor="w", pady=(0, 8))
+    head = ttk.Frame(outer, style="Bar.TFrame")
+    head.pack(fill="x", pady=(0, round(8 * k)))
+    ttk.Label(head, text=title, style="PanelSection.TLabel").pack(side="left")
+    for text, command in reversed(tools):
+        ttk.Button(head, text=text, style="PanelGhost.TButton", command=command).pack(side="right")
     inner = ttk.Frame(outer, style="Bar.TFrame")
     inner.pack(fill="both", expand=True)
     return inner
@@ -43,19 +51,34 @@ def text_box(parent, font, **options) -> tk.Text:
                    selectbackground=th.ACCENT_DIM, padx=4, pady=2, **options)
 
 
-def make_tree(app, parent, name: str, cols, heads, widths, numeric=()) -> ttk.Treeview:
-    """A table with scroll bars, sortable headings and columns whose widths are remembered."""
+FLEX = ("card", "title", "suggestion", "reason", "note")        # the columns that take up the room there is to spare
+
+
+def columns_of(t: ttk.Treeview) -> list[str]:
+    """The columns on screen. "#0" is the tree's own, where each row has its text and its children."""
+    return (["#0"] if "tree" in str(t.cget("show")) else []) + list(t["columns"])
+
+
+def make_tree(app, parent, name: str, cols, heads, widths, numeric=(), tree: tuple[str, int] | None = None,
+              flex=FLEX) -> ttk.Treeview:
+    """A table with scroll bars, sortable headings and columns whose widths are remembered.
+
+    tree: the heading and width of a first column, for a table whose rows have rows under them.
+    """
     box = ttk.Frame(parent, style="Panel.TFrame", padding=1)
-    box.pack(fill="both", expand=True, pady=(10, 0))
-    t = ttk.Treeview(box, columns=cols, show="headings", selectmode="extended")
-    for c, h, w in zip(cols, heads, widths):
+    box.pack(fill="both", expand=True, pady=(app.px(10), 0))
+    t = ttk.Treeview(box, columns=cols, show="tree headings" if tree else "headings", selectmode="extended")
+    titles = dict(zip(cols, heads))
+    defaults = dict(zip(cols, widths))
+    if tree:
+        titles["#0"], defaults["#0"] = tree
+    for c in columns_of(t):
         anchor = "e" if c in numeric else "w"
-        t.heading(c, text=h, anchor=anchor, command=lambda c=c, t=t: sort_tree(t, c))
-        t.column(c, width=app.px(w), minwidth=ColumnSizer.MIN, anchor=anchor, stretch=False)
-    th.style_tree(t)
-    app.sizers[name] = ColumnSizer(t, name, app.settings, app.f,
-                                   flex=("card", "title", "suggestion", "reason", "note"),
-                                   unscaled=dict(zip(cols, widths)))
+        t.heading(c, text=titles[c], anchor=anchor, command=lambda c=c, t=t: sort_tree(t, c))
+        t.column(c, width=app.px(defaults[c]), minwidth=ColumnSizer.MIN, anchor=anchor, stretch=False)
+    t._titles, t._numeric = titles, set(numeric)  # type: ignore[attr-defined]
+    th.style_tree(t, app.f["mono_b"])
+    app.sizers[name] = ColumnSizer(t, name, app.settings, app.f, flex=flex, unscaled=defaults)
     ys = ttk.Scrollbar(box, orient="vertical", command=t.yview)
     xs = ttk.Scrollbar(box, orient="horizontal", command=t.xview)
     t.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
@@ -72,9 +95,11 @@ class ColumnSizer:
 
     Tk's own stretch columns re-fill the table as soon as a drag ends, which puts a dragged column straight
     back. So no column uses stretch: the flex columns fill the window here until the first drag, and after
-    that the widths belong to the user. Widths set in a large window can push the prices out of a smaller one,
-    so there the columns give way, the flex columns first and none below its default width, and get their own
-    width back when there is room again. The horizontal scrollbar covers whatever is still wider than the window.
+    that the widths belong to the user. In a window too narrow for the defaults, the last flex column gives
+    way first, down to three fifths of its width, then the one before it. Widths set in a large window can
+    push the prices out of a smaller one, so there the columns give way, the flex columns first and none
+    below its default width, and get their own width back when there is room again. The horizontal
+    scrollbar covers whatever is still wider than the window.
     """
 
     MIN, MAX = 40, 2000
@@ -82,9 +107,10 @@ class ColumnSizer:
     def __init__(self, t: ttk.Treeview, name: str, settings: dict, fonts: dict, flex=(),
                  unscaled: dict[str, int] | None = None) -> None:
         self.t, self.name, self.settings, self.fonts = t, name, settings, fonts
+        self.columns = columns_of(t)
         self.unscaled = unscaled or {}
         self.defaults = self.widths()
-        self.flex = [c for c in t["columns"] if c in flex]
+        self.flex = [c for c in self.columns if c in flex]
         self.custom: dict[str, int] = {}  # the user's own widths, once they have set any
         self._restore()
         self._before: dict[str, int] | None = None  # the widths when the mouse button went down on this table
@@ -94,12 +120,11 @@ class ColumnSizer:
         t.bind("<Double-1>", self._double, add="+")
 
     def widths(self) -> dict[str, int]:
-        return {c: int(self.t.column(c, "width")) for c in self.t["columns"]}
+        return {c: int(self.t.column(c, "width")) for c in self.columns}
 
     def _set(self, widths: dict[str, int]) -> None:
         for c, w in widths.items():
             self.t.column(c, width=w)
-
     def _restore(self) -> None:
         saved = self.settings.get("columns")
         saved = saved.get(self.name) if isinstance(saved, dict) else None
@@ -122,8 +147,13 @@ class ColumnSizer:
             return
         base = sum(self.defaults[c] for c in self.flex)
         spare = room - sum(self.defaults.values())
-        self._set({c: max(self.defaults[c] * 3 // 5, self.defaults[c] + spare * self.defaults[c] // base)
-                   for c in self.flex})
+        if spare >= 0:
+            self._set({c: self.defaults[c] + spare * self.defaults[c] // base for c in self.flex})
+            return
+        for c in reversed(self.flex):                   # too narrow: the columns at the end give way first
+            give = min(-spare, self.defaults[c] - self.defaults[c] * 3 // 5)
+            self.t.column(c, width=self.defaults[c] - give)
+            spare += give
 
     def _squeezed(self, room: int) -> dict[str, int]:
         """The user's widths, narrowed as far as the window needs: the flex columns first, then the others."""
@@ -148,17 +178,31 @@ class ColumnSizer:
     def _double(self, e):
         if self.t.identify_region(e.x, e.y) != "separator":
             return None
-        self.fit(self.t.column(self.t.identify_column(e.x), "id"))
+        col = self.t.identify_column(e.x)
+        self.fit(col if col == "#0" else self.t.column(col, "id"))
         return "break"
 
     def fit(self, col: str) -> None:
         """Make a column just wide enough for its heading and its longest value."""
         before = self.widths()
-        longest = max((self.t.set(i, col) for i in self.t.get_children("")), key=len, default="")
-        need = max(self.fonts["mono"].measure(longest) + 16,
-                   self.fonts["small"].measure(self.t.heading(col, "text")) + 24)
+        k = th.display_scale(self.t)                          # the padding round a value and a heading follows it
+        beside = 2 * round(th.CELL_PAD * k) + 8               # our padding on both sides, and 4 px of Tk's own on each
+        need = max(self._longest(col) + beside, self.fonts["small"].measure(self.t.heading(col, "text")) + round(24 * k))
         self.t.column(col, width=max(self.MIN, min(self.MAX, need)))
         self._remember(before)
+
+    def _longest(self, col: str) -> int:
+        """The widest thing in a column, in pixels. In "#0" a row's children are set in from it."""
+        indent = int(ttk.Style(self.t).lookup("Treeview", "indent") or 20)
+        widest = 0
+        for top in self.t.get_children(""):
+            for depth, i in [(1, top), *((2, kid) for kid in self.t.get_children(top))]:
+                if col == "#0":
+                    font = self.fonts["mono_b" if depth == 1 else "mono"]
+                    widest = max(widest, depth * indent + font.measure(self.t.item(i, "text")))
+                else:
+                    widest = max(widest, self.fonts["mono"].measure(self.t.set(i, col)))
+        return widest
 
     def _remember(self, before: dict[str, int]) -> None:
         """Keep the widths that changed. The others may only be squeezed, so they stay as the user set them."""
@@ -175,22 +219,45 @@ class ColumnSizer:
         self.fill()
 
 
+def unsorted(t: ttk.Treeview) -> None:
+    """The rows were replaced: take the arrow off the heading."""
+    t._sort_desc = {}  # type: ignore[attr-defined]
+    for c, title in getattr(t, "_titles", {}).items():
+        t.heading(c, text=title)
+
+
+def _sort_key(value: str):
+    """Prices and other numbers in order first, then words."""
+    s = value.replace("AUD", "").replace("A$", "").replace("US$", "").replace(",", "").replace("%", "")
+    try:
+        return (0, float(s.strip().split(" ")[0]), "")
+    except ValueError:
+        return (1, 0.0, value.lower())
+
+
 def sort_tree(t: ttk.Treeview, col: str) -> None:
+    """Sort by a column, and the other way round the next time. Rows stay under their parent, sorted there too."""
     desc = getattr(t, "_sort_desc", {}).get(col, False)
-    items = [(t.set(i, col), i) for i in t.get_children("")]
 
-    def key(v):
-        s = v[0].replace("AUD", "").replace("A$", "").replace("US$", "").replace(",", "").replace("%", "").strip().split(" ")[0]
-        try:
-            return (0, float(s), "")
-        except ValueError:
-            return (1, 0.0, v[0].lower())
+    def value(i: str) -> str:
+        return t.item(i, "text") if col == "#0" else t.set(i, col)
 
-    items.sort(key=key, reverse=desc)
-    if any(key(v)[0] == 0 for v in items):  # blanks and "not buying" stay below the prices either way
-        items.sort(key=lambda v: key(v)[0])
-    for n, (_v, i) in enumerate(items):
-        t.move(i, "", n)
-        tags = [x for x in t.item(i, "tags") if x != "odd"]
-        t.item(i, tags=tags + (["odd"] if n % 2 else []))
+    def ordered(rows) -> list:
+        out = sorted(rows, key=lambda i: _sort_key(value(i)), reverse=desc)
+        if any(_sort_key(value(i))[0] == 0 for i in out):   # blanks and "not buying" stay below the prices either way
+            out.sort(key=lambda i: _sort_key(value(i))[0])
+        return out
+
+    for n, top in enumerate(ordered(t.get_children(""))):
+        t.move(top, "", n)
+        kids = t.get_children(top)
+        if col == "#0" or col in getattr(t, "_numeric", ()):     # stores by name or price; else as they were
+            kids = ordered(kids)
+            for m, kid in enumerate(kids):
+                t.move(kid, top, m)
+        for row in (top, *kids):
+            tags = [x for x in t.item(row, "tags") if x != "odd"]
+            t.item(row, tags=tags + (["odd"] if n % 2 else []))
     t._sort_desc = {col: not desc}  # type: ignore[attr-defined]
+    for c, title in getattr(t, "_titles", {}).items():
+        t.heading(c, text=f"{title}  {'▼' if desc else '▲'}" if c == col else title)

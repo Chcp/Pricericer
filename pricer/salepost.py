@@ -128,7 +128,7 @@ def _notes(lines: list[Line], known: list[Line], unpriced: int, text: str) -> li
     loose = sum(not x.exact and bool(x.ask) and not x.foil_ask for x in known)
     if loose:
         out.append(f"{_count(loose, 'line')} without an exact printing or edition: priced as the cheapest one. "
-                   "See NOTE in the table.")
+                   "See the Note column.")
     if unpriced:
         out.append(f"{_count(unpriced, 'card')} not for sale in any store: they say \"ask for price\".")
     played = sum(bool(x.ask) and not x.foil_ask and x.ask.condition != "NM" for x in known)

@@ -20,13 +20,32 @@ def db_counts(con: sqlite3.Connection) -> dict:
     }
 
 
+def _when(iso: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(iso).astimezone()
+
+
+def _last_store_read(con: sqlite3.Connection) -> tuple[str | None, int]:
+    """When a store was last read, and how many were read lately. Overseas references are not stores."""
+    return tuple(con.execute(
+        "SELECT MAX(finished_at), COUNT(DISTINCT site_id) FROM scrape_run WHERE kind = 'scrape' AND rows_seen > 0 "
+        "AND finished_at > datetime('now', '-60 days') "
+        "AND site_id NOT IN (SELECT site_id FROM site WHERE is_market_anchor = 1)").fetchone())
+
+
 def last_store_update(con: sqlite3.Connection) -> str:
-    last, n = con.execute("SELECT MAX(finished_at), COUNT(DISTINCT site_id) FROM scrape_run WHERE kind = 'scrape' "
-                          "AND rows_seen > 0 AND finished_at > datetime('now', '-60 days')").fetchone()
+    last, n = _last_store_read(con)
     if not last:
         return "Not collected yet"
-    when = dt.datetime.fromisoformat(last).astimezone()
-    return f"Last collected {when:%a %d %b %H:%M} from {n} stores"
+    return f"Last collected {_when(last):%a %d %b %H:%M} from {n} store{'' if n == 1 else 's'}"
+
+
+def freshness(con: sqlite3.Connection) -> str:
+    """The header's line: when the stores were last read, and when a buylist was last imported."""
+    last, n = _last_store_read(con)
+    stores = f"{_when(last):%a %d %b} ({n} store{'' if n == 1 else 's'})" if last else "not collected yet"
+    listed = con.execute("SELECT MAX(finished_at) FROM scrape_run WHERE kind = 'import' AND rows_seen > 0").fetchone()[0]
+    buylists = f"Buylists imported: {_when(listed):%a %d %b}" if listed else "Buylists: not imported yet"
+    return f"Store prices: {stores}  ·  {buylists}"
 
 
 def sku_lookup(con: sqlite3.Connection, query: str, game: str | None = None, limit: int = 200) -> list[sqlite3.Row]:
@@ -41,7 +60,7 @@ def sku_lookup(con: sqlite3.Connection, query: str, game: str | None = None, lim
         params.append(game)
     params.append(limit)
     return con.execute(
-        f"""SELECT k.sku_id, p.game, p.name, p.set_code, p.collector_number, p.variant_tags, k.finish
+        f"""SELECT k.sku_id, p.game, p.name, p.set_code, p.collector_number, p.variant_tags, p.edition, k.finish
             FROM printing p JOIN sku k ON k.printing_id = p.printing_id
             WHERE {where} ORDER BY p.name, p.set_code, p.collector_number, k.finish LIMIT ?""",
         params,

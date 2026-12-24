@@ -5,7 +5,7 @@ match, store update) run on a worker thread with their own database connection; 
 the log on the Update prices screen.
 
     app.py         the window: menu, header, tabs, status bar, background jobs
-    search_tab.py  the price board      list_tab.py    card lists and the sale post
+    search_tab.py  search               list_tab.py    card lists and the sale post
     update_tab.py  updates and the log  review_tab.py  listings the matcher was unsure about
     widgets.py     tables and panels    theme.py       colours and fonts
     jobs.py        the work itself      queries.py     figures read from the database

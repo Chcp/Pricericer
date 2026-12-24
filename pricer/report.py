@@ -162,7 +162,7 @@ def review_rows(con: sqlite3.Connection, statuses=("review", "unmatched")) -> li
         f"""SELECT l.listing_id, l.site_id, l.game, l.raw_set_code, l.raw_set, l.raw_title, l.raw_variant,
                    l.raw_collector_number, l.raw_finish, m.status, m.confidence, m.method, m.reason, m.sku_id,
                    p.name AS suggested_name, p.set_code AS suggested_set, p.collector_number AS suggested_number,
-                   p.variant_tags AS suggested_tags
+                   p.variant_tags AS suggested_tags, p.edition AS suggested_edition
             FROM listing l JOIN listing_match m USING (listing_id)
             LEFT JOIN sku k ON k.sku_id = m.sku_id LEFT JOIN printing p ON p.printing_id = k.printing_id
             WHERE m.status IN ({q}) AND m.reviewed = 0

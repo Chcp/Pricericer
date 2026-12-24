@@ -36,11 +36,17 @@ def search(con: sqlite3.Connection, query: str, game: str | None = None, limit: 
         params.append(game)
     # CROSS JOIN and +status steer SQLite: names first, then each SKU's own listings. Left to itself it walks every
     # matched listing through the status index, which takes minutes with half a million of them.
+    # The card asked for first: its whole name, then names that start with the words, then names with a word that does.
+    params += [q, q, f"{q}%", f"% {q}%"]
     skus = con.execute(
-        f"""SELECT k.sku_id, p.game, p.name, p.set_code, p.collector_number, p.variant_tags, k.finish, p.multiverse_ids
+        f"""SELECT k.sku_id, p.game, p.name, p.set_code, p.collector_number, p.variant_tags, p.edition, k.finish,
+                   p.multiverse_ids, s.name AS set_name
             FROM printing p CROSS JOIN sku k ON k.printing_id = p.printing_id
+            LEFT JOIN card_set s ON s.game = p.game AND s.set_code = p.set_code
             WHERE {where} AND EXISTS (SELECT 1 FROM listing_match m WHERE m.sku_id = k.sku_id AND +m.status = 'matched')
-            ORDER BY p.name, p.set_code, p.collector_number, k.finish""",
+            ORDER BY CASE WHEN p.name_norm = ? OR p.front_norm = ? THEN 0 WHEN p.name_norm LIKE ? THEN 1
+                          WHEN ' ' || p.name_norm LIKE ? THEN 2 ELSE 3 END,
+                     p.name, p.set_code, p.collector_number, k.finish""",
         params,
     )
     out = []
@@ -48,7 +54,8 @@ def search(con: sqlite3.Connection, query: str, game: str | None = None, limit: 
         d = {
             "sku_id": r["sku_id"], "game": r["game"], "name": r["name"], "set": r["set_code"].upper(),
             "number": r["collector_number"], "tags": r["variant_tags"], "finish": r["finish"],
-            "multiverse": r["multiverse_ids"] or "", **empty_offers(),
+            "multiverse": r["multiverse_ids"] or "", "set_name": r["set_name"] or "", "edition": r["edition"],
+            **empty_offers(),
         }
         _add_offers(con, d)
         if d["sites"]:
@@ -132,15 +139,34 @@ def ordered_sites(d: dict) -> list[str]:
     return sorted(d["sites"], key=key)
 
 
+def headline(d: dict) -> tuple[str | None, str | None]:
+    """The store with the cheapest copy for sale and the store bidding most cash, by the card list's rules: near mint
+    first, then price. Overseas references never count, nor sold-out or closed offers."""
+    def live(side: str) -> list[tuple[str, float]]:
+        offers = ((site, sides[side]) for site, sides in d["sites"].items() if site not in d["anchors"] and side in sides)
+        return [(site, offer[0]) for site, offer in offers if offer[2] == "AUD" and is_live_bid(offer) and offer[0] > 0]
+
+    name = d["site_names"].get
+    asks = sorted(live("sell"), key=lambda x: (d["conditions"].get(x[0], "NM") != "NM", x[1], name(x[0])))
+    bids = sorted(live("buy_cash"), key=lambda x: (-x[1], name(x[0])))
+    return (asks[0][0] if asks else None), (bids[0][0] if bids else None)
+
+
 def site_label(d: dict, site: str) -> str:
     return d["site_names"][site] + (" (US market)" if site in d["anchors"] else "")
+
+
+def native_price(offer: tuple) -> str:
+    """The price in the store's own money: 'US$35.67'."""
+    price, _qty, currency = offer
+    sign = {"USD": "US$", "NZD": "NZ$"}.get(currency, f"{currency} ")
+    return f"{sign}{price:,.2f}"
 
 
 def in_aud(offer: tuple, rates: dict[str, float]) -> str:
     """'A$54.31 (US$35.67)' for a price in USD; 'US$35.67' while there is no exchange rate."""
     price, _qty, currency = offer
-    sign = {"USD": "US$", "NZD": "NZ$"}.get(currency, f"{currency} ")
-    native = f"{sign}{price:,.2f}"
+    native = native_price(offer)
     return f"A${price * rates[currency]:,.2f} ({native})" if currency in rates else native
 
 

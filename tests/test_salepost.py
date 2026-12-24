@@ -83,7 +83,7 @@ def test_the_post_claims_nothing_the_list_leaves_open(cards):  # noqa: F811
     assert p.text.index("=== MAGIC: THE GATHERING ===") < p.text.index("=== FLESH AND BLOOD ===")
     assert p.notes == ["1 line not recognised and left out.",
                        "2 lines without an exact printing or edition: priced as the cheapest one. "
-                       "See NOTE in the table."]
+                       "See the Note column."]
 
 
 def test_cards_without_a_price(cards):  # noqa: F811

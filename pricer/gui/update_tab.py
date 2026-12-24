@@ -11,66 +11,95 @@ from pricer import schedule
 from pricer.gui import theme as th
 from pricer.gui.common import APP_TITLE, SOURCES, latest, open_path
 from pricer.gui.queries import last_store_update
-from pricer.gui.widgets import panel, text_box
+from pricer.gui.widgets import panel, text_box, wrapping
 from pricer.scrape.slow import SLOW_STORES
 from pricer.stores import STORES
 
 
 class UpdateTab(ttk.Frame):
     def __init__(self, app, notebook: ttk.Notebook) -> None:
-        super().__init__(notebook, padding=(0, 14, 0, 0))
+        super().__init__(notebook, padding=(0, app.px(14), 0, 0))
         self.app = app
-        notebook.add(self, text="DATA FEED")
+        notebook.add(self, text="Update prices")
+        stores_button = self._build_store_prices()
+        import_button = self._build_files()
+        self.run_buttons = [stores_button, import_button, *self._build_database()]
+        self._build_log()
 
-        files = panel(self, "Store feeds  /  CSV exports", fill="x")
-        self.file_vars: dict[str, tk.StringVar] = {}
-        for row, (key, label, default) in enumerate(SOURCES):
-            ttk.Label(files, text=label, style="Panel.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 14), pady=4)
-            path = app.ws / "inputs" / default
-            v = tk.StringVar(value=str(path) if path.exists() else "")
-            self.file_vars[key] = v
-            ttk.Entry(files, textvariable=v, font=app.f["mono_s"]).grid(row=row, column=1, sticky="ew", pady=4)
-            ttk.Button(files, text="Browse", command=lambda v=v: self.browse(v)).grid(row=row, column=2, padx=(8, 4))
-            ttk.Button(files, text="Clear", style="Ghost.TButton", command=lambda v=v: v.set("")).grid(row=row, column=3)
-        files.columnconfigure(1, weight=1)
-        ttk.Label(files, style="PanelMuted.TLabel",
-                  text=f"Files with these names in {app.ws / 'inputs'} load automatically, "
-                       "with any _part2, _part3 ... files beside them. Blank feeds are skipped.") \
-            .grid(row=len(SOURCES), column=0, columnspan=4, sticky="w", pady=(8, 0))
-
+    def _build_store_prices(self) -> ttk.Button:
+        app, px = self.app, self.app.px
+        shops = panel(self, "Store prices", fill="x")
         count = len(STORES) + len(SLOW_STORES)
-        shops = panel(self, f"Store sale prices  /  {count} Australian stores + US market prices for FaB",
-                      fill="x", pady=(12, 0))
-        stores_btn = ttk.Button(shops, text="\u21bb  UPDATE STORE PRICES", style="Accent.TButton",
-                                command=lambda: app.run_job("stores"))
-        stores_btn.pack(side="left")
+        ttk.Label(shops, style="Panel.TLabel",
+                  text=f"Sale prices from {count} Australian stores, and US market prices for FaB.").pack(anchor="w")
+        row = ttk.Frame(shops, style="Bar.TFrame")
+        row.pack(fill="x", pady=(px(8), 0))
+        button = ttk.Button(row, text="Update store prices", style="Accent.TButton", command=lambda: app.run_job("stores"))
+        button.pack(side="left")
         self.weekly_var = tk.BooleanVar(value=schedule.is_on())
-        weekly = ttk.Checkbutton(shops, text=f"Update every week by itself ({schedule.WHEN})", variable=self.weekly_var,
+        weekly = ttk.Checkbutton(row, text=f"Update every week by itself ({schedule.WHEN})", variable=self.weekly_var,
                                  command=self.toggle_weekly, style="Panel.TCheckbutton")
-        weekly.pack(side="left", padx=(16, 0))
+        weekly.pack(side="left", padx=(px(16), 0))
         if not schedule.supported():
             weekly.configure(state="disabled")
         self.stores_info = tk.StringVar(value=self.last_store_update())
-        ttk.Label(shops, textvariable=self.stores_info, style="PanelMuted.TLabel").pack(side="right")
+        ttk.Label(row, textvariable=self.stores_info, style="PanelMuted.TLabel").pack(side="right")
+        return button
 
-        acts = ttk.Frame(self, padding=(0, 12))
-        acts.pack(fill="x")
-        self.run_buttons = [
-            ttk.Button(acts, text="\u21bb  FULL REFRESH", style="Accent.TButton", command=lambda: app.run_job("refresh")),
-            ttk.Button(acts, text="IMPORT + MATCH", command=lambda: app.run_job("import")),
-            ttk.Button(acts, text="RE-MATCH + REPORT", command=lambda: app.run_job("rematch")),
+    def _build_files(self) -> ttk.Button:
+        app, px = self.app, self.app.px
+        files = panel(self, "Buylists and price sheets", fill="x", pady=(px(12), 0))
+        self.file_vars: dict[str, tk.StringVar] = {}
+        for row, (key, label, default) in enumerate(SOURCES):
+            ttk.Label(files, text=label, style="Panel.TLabel").grid(row=row, column=0, sticky="w", padx=(0, px(14)),
+                                                                    pady=px(3))
+            path = app.ws / "inputs" / default
+            v = tk.StringVar(value=str(path) if path.exists() else "")
+            self.file_vars[key] = v
+            ttk.Entry(files, textvariable=v, font=app.f["mono_s"]).grid(row=row, column=1, sticky="ew", pady=px(3))
+            ttk.Button(files, text="Browse\u2026", command=lambda v=v: self.browse(v)).grid(row=row, column=2,
+                                                                                           padx=(px(8), px(4)))
+            ttk.Button(files, text="Clear", style="PanelGhost.TButton", command=lambda v=v: v.set("")).grid(row=row,
+                                                                                                          column=3)
+        files.columnconfigure(1, weight=1)
+        below = ttk.Frame(files, style="Bar.TFrame")
+        below.grid(row=len(SOURCES), column=0, columnspan=4, sticky="ew", pady=(px(8), 0))
+        button = ttk.Button(below, text="Import and match", command=lambda: app.run_job("import"))
+        button.pack(side="right", padx=(px(12), 0))
+        wrapping(ttk.Label(below, style="PanelMuted.TLabel",
+                           text=f"Files with these names in {app.ws / 'inputs'} load by themselves, with any _part2, "
+                                "_part3 files beside them. An empty box is skipped.")).pack(side="left", fill="x",
+                                                                                          expand=True)
+        return button
+
+    def _build_database(self) -> list[ttk.Button]:
+        app, px = self.app, self.app.px
+        data = panel(self, "Database", fill="x", pady=(px(12), 0))
+        buttons = [
+            ttk.Button(data, text="Re-match and report", command=lambda: app.run_job("rematch")),
+            ttk.Button(data, text="Full refresh", command=lambda: app.run_job("refresh")),
         ]
-        for b in self.run_buttons:
-            b.pack(side="left", padx=(0, 8))
-        self.run_buttons.append(stores_btn)
-        ttk.Button(acts, text="Latest report", style="Ghost.TButton", command=self.open_report).pack(side="right")
-        ttk.Button(acts, text="Reports", style="Ghost.TButton",
-                   command=lambda: open_path(app.ws / "reports")).pack(side="right")
-        ttk.Button(acts, text="Inputs", style="Ghost.TButton",
-                   command=lambda: open_path(app.ws / "inputs")).pack(side="right")
+        for b in buttons:
+            b.pack(side="right", padx=(px(8), 0))
+        self.counts: dict[str, tuple[tk.StringVar, ttk.Label]] = {}
+        for key, label in (("printings", "Card printings"), ("listings", "Store listings"), ("rate", "Matched"),
+                           ("review", "To review")):
+            tile = ttk.Frame(data, style="Bar.TFrame")
+            tile.pack(side="left", padx=(0, px(32)))
+            v = tk.StringVar(value="--")
+            figure = ttk.Label(tile, textvariable=v, style="Metric.TLabel")
+            figure.pack(anchor="w")
+            ttk.Label(tile, text=label, style="PanelMuted.TLabel").pack(anchor="w")
+            self.counts[key] = (v, figure)
+        return buttons
 
-        logp = panel(self, "Event log", fill="both", expand=True)
-        self.log_box = text_box(logp, app.f["mono_s"], height=12, wrap="word", state="disabled",
+    def _build_log(self) -> None:
+        app = self.app
+        logp = panel(self, "Log", fill="both", expand=True, pady=(app.px(12), 0),
+                     tools=(("Latest report", self.open_report),
+                            ("Reports folder", lambda: open_path(app.ws / "reports")),
+                            ("Inputs folder", lambda: open_path(app.ws / "inputs"))))
+        self.log_box = text_box(logp, app.f["mono_s"], height=4, wrap="word", state="disabled",
                                 insertbackground=th.ACCENT)
         self.log_box.tag_configure("ts", foreground=th.DIM)
         self.log_box.tag_configure("head", foreground=th.ACCENT)
@@ -79,7 +108,16 @@ class UpdateTab(ttk.Frame):
         self.log_box.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         self.log_box.pack(fill="both", expand=True)
-        self.log(f"Database   {app.db_path}\nWorkspace  {app.ws}\n")
+        self.log(f"Database  {app.db_path}\nFolder    {app.ws}\n")
+
+    def show_counts(self, c: dict) -> None:
+        rate = c["matched"] / c["listings"] * 100 if c["listings"] else 0.0
+        self.counts["printings"][0].set(f"{c['printings']:,}")
+        self.counts["listings"][0].set(f"{c['listings']:,}")
+        self.counts["rate"][0].set(f"{rate:.1f}%" if c["listings"] else "--")
+        self.counts["rate"][1].configure(style="Good.Metric.TLabel" if rate >= 95 else "Metric.TLabel")
+        self.counts["review"][0].set(f"{c['review']:,}")
+        self.counts["review"][1].configure(style="Warn.Metric.TLabel" if c["review"] else "Metric.TLabel")
 
     def files(self) -> dict[str, str]:
         """The CSV chosen for each source, or ''."""

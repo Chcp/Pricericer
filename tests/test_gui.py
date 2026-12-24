@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk  # noqa: E402
 from pricer import db, gui, util  # noqa: E402
 from pricer.catalog import fabcube  # noqa: E402
 from pricer.gui import app as gui_app, common, list_tab, queries, review_tab, theme as th, widgets  # noqa: E402
+from pricer.labels import FINISHES  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -34,6 +35,17 @@ def app(tmp_path_factory):
     del a
     gc.collect()  # drop Tk variables here: collected on a later test's worker thread they block it for seconds
     mp.undo()
+
+
+def _shown(tree):
+    """The columns on screen, with the tree's own first column where there is one."""
+    return (["#0"] if "tree" in str(tree.cget("show")) else []) + list(tree["columns"])
+
+
+def _lines(tree, *cols):
+    """Each printing and the stores under it: the row's own text, then the columns asked for."""
+    return [[(tree.item(i, "text"), *(tree.set(i, c) for c in cols)) for i in (top, *tree.get_children(top))]
+            for top in tree.get_children()]
 
 
 def test_guess_name():
@@ -113,7 +125,7 @@ def test_scale_bar_and_zoom(app):
 def _drag(app, tree, col, dx):
     """Drag a column's right-hand edge with real mouse events."""
     app.update()
-    cols = tree["columns"]
+    cols = _shown(tree)
     total = sum(tree.column(c, "width") for c in cols)
     tree.xview_moveto(1 if col == cols[-1] else 0)  # on a small screen the last column needs scrolling to
     app.update()
@@ -133,34 +145,35 @@ def test_columns_can_be_resized_and_are_remembered(app):
     t = app.search_tab.tree
     if not t.winfo_viewable():
         pytest.skip("window not mapped")
-    assert sum(t.column(c, "width") for c in t["columns"]) >= t.winfo_width() - 10  # fills the window at first
-    for col, dx in (("card", -90), ("card", 60), ("tags", 20), ("buy_credit", 40)):
-        before = app.sizers["search"].widths()
+    assert sum(t.column(c, "width") for c in _shown(t)) >= t.winfo_width() - 10        # fills the window at first
+    for col, dx in (("#0", -30), ("#0", 40), ("variant", 20), ("buy_credit", 40)):
+        before = app.sizers["results"].widths()
         _drag(app, t, col, dx)
-        after = app.sizers["search"].widths()
+        after = app.sizers["results"].widths()
         assert abs(after[col] - before[col] - dx) <= 6                                # the edge stays where it is dropped
         assert {c: w for c, w in after.items() if c != col} == {c: w for c, w in before.items() if c != col}
-    widths = app.sizers["search"].widths()
+    widths = app.sizers["results"].widths()
     app.geometry("1400x800")
     app.update()
-    assert app.sizers["search"].widths() == widths                                  # kept when the window changes
-    assert common.load_settings()["columns"]["search"] == widths                       # and for the next launch
+    assert app.sizers["results"].widths() == widths                                 # kept when the window changes
+    assert common.load_settings()["columns"]["results"] == widths                      # and for the next launch
 
-    again = ttk.Treeview(app, columns=t["columns"], show="headings")
-    assert widgets.ColumnSizer(again, "search", common.load_settings(), app.f, flex=("card",)).widths() == widths
+    again = ttk.Treeview(app, columns=t["columns"], show="tree headings")
+    assert widgets.ColumnSizer(again, "results", common.load_settings(), app.f, flex=("#0",)).widths() == widths
     again.destroy()
 
     app.reset_columns()
     assert "columns" not in common.load_settings()
-    assert app.sizers["search"].widths()["tags"] == app.sizers["search"].defaults["tags"]
+    assert app.sizers["results"].widths()["buy_credit"] == app.sizers["results"].defaults["buy_credit"]
 
 
 def test_double_click_fits_column_to_contents(app):
     t = app.search_tab.tree
-    row = t.insert("", "end", values=("A very long card name that does not fit the default column width at all", "SLD"))
-    app.sizers["search"].fit("card")
-    assert t.column("card", "width") >= app.f["mono"].measure(t.set(row, "card"))
-    app.sizers["search"].fit("set")
+    row = t.insert("", "end", text="A card", values=("SLD",))
+    store = t.insert(row, "end", text="A store with a very long name that does not fit the default column width at all")
+    app.sizers["results"].fit("#0")
+    assert t.column("#0", "width") >= app.f["mono"].measure(t.item(store, "text"))
+    app.sizers["results"].fit("set")
     assert t.column("set", "width") < 100
     t.delete(row)
     app.reset_columns()
@@ -168,13 +181,13 @@ def test_double_click_fits_column_to_contents(app):
 
 def test_bad_saved_widths_are_ignored(app):
     t = ttk.Treeview(app, columns=("card", "set"), show="headings")
-    for bad in ([], {"search": 3}, {"search": {"gone": 90, "set": "wide"}}):
-        assert widgets.ColumnSizer(t, "search", {"columns": bad}, app.f).custom == {}
+    for bad in ([], {"results": 3}, {"results": {"gone": 90, "set": "wide"}}):
+        assert widgets.ColumnSizer(t, "results", {"columns": bad}, app.f).custom == {}
     t.destroy()
 
 
 def test_store_prices_reach_the_price_board(app, monkeypatch):
-    """The board shows the store's name, its price, and which one is lowest; the feed tab has the store update."""
+    """Search shows the store's name, its price, and which one is lowest; Update prices says when stores were read."""
     offers = {"ronin": {"sell": (8.0, None, "AUD")}, "area52": {"sell": (6.0, None, "AUD")}, "guf": {"sell": (5.0, None, "AUD")}}
     row = {"sku_id": "x", "game": "mtg", "name": "Skullclamp", "set": "DST", "number": "140", "tags": "", "finish": "nonfoil",
            "multiverse": "", "sites": offers, "conditions": {"ronin": "NM", "area52": "NM", "guf": "ANY"},
@@ -183,9 +196,10 @@ def test_store_prices_reach_the_price_board(app, monkeypatch):
     app.search_tab.query.set("skullclamp")
     app.search_tab.run()
     t = app.search_tab.tree
-    assert [(t.set(i, "site"), t.set(i, "sell")) for i in t.get_children()] == \
-        [("GUF", "5.00  ungraded"), ("AREA 52", "6.00  LOWEST"), ("RONIN GAMES", "8.00")]
-    assert "low" in t.item(t.get_children()[1], "tags")
+    assert _lines(t, "sell", "sell_at") == [[("Skullclamp", "6.00", "Area 52"), ("Guf", "5.00", "ungraded"),
+                                             ("Area 52", "6.00", "lowest"), ("Ronin Games", "8.00", "")]]
+    (printing,) = t.get_children()
+    assert t.item(printing, "open") and "low" in t.item(t.get_children(printing)[1], "tags")
     assert app.update_tab.stores_info.get() == "Not collected yet"
 
 
@@ -241,7 +255,7 @@ def test_card_list_screen(app, tmp_path, monkeypatch, fab_files):
     _pump(app, lambda: "not priced" in app.list_tab.info.get())
     assert str(app.list_tab.button["state"]) == "normal"
     app.list_tab.clear()
-    assert app.list_tab.priced == [] and "MOXFIELD" in app.list_tab.summary.get("1.0", "end")
+    assert app.list_tab.priced == [] and "Moxfield text" in app.list_tab.summary.get("1.0", "end")
 
 
 @pytest.mark.parametrize("screen, dpi, need, size", [
@@ -272,17 +286,16 @@ def test_sizes_follow_the_display_scaling(app):
 def test_nothing_important_is_cut_off_in_a_narrow_window(app):
     app.geometry("1000x620")
     app.update()
-    clock = app.state_lab.master
-    if not clock.winfo_viewable():
+    status = app.state_lab.master
+    if not status.winfo_viewable():
         pytest.skip("window not mapped")
-    for v, _lab in app.kpi.values():
-        v.set("1,000,000,000")
+    app.fresh_var.set("Store prices: Thu 24 Dec (39 stores)  ·  Buylists imported: Thu 24 Dec")
     app.update()
-    assert clock.winfo_rootx() + clock.winfo_reqwidth() <= app.winfo_rootx() + app.winfo_width()
+    assert status.winfo_rootx() + status.winfo_reqwidth() <= app.winfo_rootx() + app.winfo_width()
     app.nb.select(0)
     app.search_tab.info.set("A long hint. " * 40)
     app.update()
-    hint = next(w for w in app.search_tab.tree.master.master.winfo_children() if isinstance(w, ttk.Label))
+    hint = app.search_tab.hint
     assert hint.winfo_reqwidth() <= app.winfo_width() and hint.winfo_height() > app.f["ui"].metrics("linespace") * 1.8
     app.refresh_status()
     app.geometry("1280x800")
@@ -315,6 +328,22 @@ def test_a_wide_saved_column_does_not_hide_the_prices(app):
     finally:
         app.reset_columns()
         app.nb.select(0)
+
+
+def test_a_narrow_window_takes_room_from_the_last_column_first(app):
+    """The card and store names matter more than the variant, which the line under the table shows in full."""
+    app.nb.select(0)
+    app.reset_columns()
+    app.geometry(f"{app.px(1200)}x{app.px(800)}")
+    app.update()
+    sizer = app.sizers["results"]
+    if not app.search_tab.tree.winfo_viewable():
+        pytest.skip("window not mapped")
+    widths = sizer.widths()
+    assert widths["#0"] >= sizer.defaults["#0"] - app.px(10)
+    assert widths["variant"] <= sizer.defaults["variant"] - app.px(40)
+    app.geometry("1280x800")
+    app.update()
 
 
 def test_a_release_without_a_press_saves_no_widths(app):
@@ -359,21 +388,28 @@ def test_price_board_shows_the_us_market_in_both_currencies(app, fab_files):
     con.execute("INSERT OR REPLACE INTO fx_rate VALUES ('2026-12-24', 'USD', 1.5, 'test')")
     con.commit()
     con.close()
+    app.geometry(f"{app.px(1280)}x{app.px(800)}")                                       # the size it opens at
+    app.nb.select(0)
+    app.update()
     app.search_tab.query.set("truce")
     app.search_tab.run()
     t = app.search_tab.tree
-    rows = {t.set(i, "site"): (t.set(i, "sell"), t.item(i, "tags")) for i in t.get_children()}
-    assert rows["GUF"][0].startswith("90.00")
-    assert rows["TCGPLAYER (US MARKET)"][0] == "A$53.51 (US$35.67)" and "market" in rows["TCGPLAYER (US MARKET)"][1]
+    printing = next(i for i in t.get_children() if any("TCGplayer" in t.item(k, "text") for k in t.get_children(i)))
+    stores = {t.item(k, "text"): k for k in t.get_children(printing)}
+    us = stores["TCGplayer (US market)"]
+    assert (t.set(us, "sell"), t.set(us, "sell_at")) == ("53.51", "US$35.67") and "market" in t.item(us, "tags")
+    assert t.set(printing, "sell") == "90.00" and t.set(printing, "sell_at") == "Guf"      # never the US reference
+    text = app.f["mono"].measure(t.item(us, "text"))
+    assert text < t.column("#0", "width") - app.px(20)                                      # the whole name fits
     assert "US$1 = A$1.5000 (2026-12-24)" in app.search_tab.info.get()
     widgets.sort_tree(t, "sell")
-    assert [t.set(i, "site") for i in t.get_children()][:2] == ["TCGPLAYER (US MARKET)", "GUF"]    # 53.51 sorts below 90
+    assert [t.item(k, "text") for k in t.get_children(printing)][:2] == ["TCGplayer (US market)", "Guf"]
 
 
 def _double_click(app, tree, col):
     """Double-click a column's right-hand edge with real mouse events."""
     app.update()
-    cols = tree["columns"]
+    cols = _shown(tree)
     total = sum(tree.column(c, "width") for c in cols)
     x = sum(tree.column(c, "width") for c in cols[:cols.index(col) + 1]) - round(tree.xview()[0] * total) - 1
     assert tree.identify_region(x, 12) == "separator"
@@ -479,3 +515,189 @@ def test_sale_post_twice_brings_the_same_post_forward(app):
     [fresh] = _windows(app, list_tab.SalePostWindow)
     assert fresh is not post and fresh.text() == ""
     fresh.destroy()
+
+
+def _offer(app, game, site, sku_id, key, prices, url=None):
+    from pricer.importers.common import ImportWriter, RawListing
+
+    con = db.connect(app.db_path)
+    w = ImportWriter(con, site, game, "test")
+    listing = w.write(RawListing(f"shopify:{key}", "x", url=url, prices=prices))
+    con.execute("INSERT OR REPLACE INTO listing_match (listing_id, sku_id, status, matched_at) VALUES (?, ?, 'matched', '')",
+                (listing, sku_id))
+    w.finish()
+    con.close()
+
+
+@pytest.fixture
+def briar(app, fab_files):
+    """Briar (ROS254) for sale at two stores, one of them also buying, and a buylist bid at a third."""
+    from pricer.importers.common import Price
+
+    con = db.connect(app.db_path)
+    fabcube.load(con, *fab_files)
+    sku = con.execute("SELECT sku_id FROM sku JOIN printing USING (printing_id) WHERE collector_number = 'ROS254'").fetchone()[0]
+    con.commit()
+    con.close()
+    _offer(app, "fab", "ronin", sku, "briar-ronin", [Price("sell", 8.0, 4)], url="https://ronin.example/briar")
+    _offer(app, "fab", "area52", sku, "briar-area52", [Price("sell", 6.0, 1)], url="javascript:alert(1)")
+    _offer(app, "fab", "gameology", sku, "briar-gameology", [Price("buy_cash", 3.0, 2), Price("buy_credit", 3.45, 2)])
+    app.search_tab.query.set("briar")
+    app.search_tab.run()
+    return app.search_tab.tree
+
+
+def test_search_shows_the_best_of_each_printing_above_its_stores(app, briar):
+    assert _lines(briar, "finish", "sell", "sell_at", "buy_cash", "buy_credit", "bid_at", "share")[0] == [
+        ("Briar, Warden of Thorns", "Cold foil", "6.00", "Area 52", "3.00", "3.45", "Gameology", "50%"),
+        ("Area 52", "", "6.00", "x1 · lowest", "", "", "", ""),
+        ("Ronin Games", "", "8.00", "x4", "", "", "", ""),
+        ("Gameology", "", "", "", "3.00  x2", "3.45  x2", "", "")]
+    app.search_tab.expand_all(False)
+    assert not any(briar.item(i, "open") for i in briar.get_children())
+    app.search_tab.expand_all(True)
+    assert all(briar.item(i, "open") for i in briar.get_children())
+
+
+def test_long_results_start_closed(app, monkeypatch):
+    def rows(*_a, **_k):
+        return [{"sku_id": str(n), "game": "mtg", "name": f"Card {n}", "set": "SET", "number": str(n), "tags": "",
+                 "finish": "nonfoil", "multiverse": "", "sites": {"guf": {"sell": (1.0, None, "AUD")}},
+                 "conditions": {"guf": "NM"}, "site_names": {"guf": "Guf"}, "anchors": set()} for n in range(11)]
+
+    monkeypatch.setattr("pricer.gui.search_tab.search", rows)
+    app.search_tab.query.set("card")
+    app.search_tab.run()
+    t = app.search_tab.tree
+    assert len(t.get_children()) == 11 and not any(t.item(i, "open") for i in t.get_children())
+
+
+def test_sorting_keeps_the_stores_under_their_printing(app, briar):
+    (printing,) = briar.get_children()
+    widgets.sort_tree(briar, "#0")
+    assert [briar.item(k, "text") for k in briar.get_children(printing)] == ["Area 52", "Gameology", "Ronin Games"]
+    assert briar.heading("#0", "text").endswith("\u25b2")
+    widgets.sort_tree(briar, "#0")
+    assert [briar.item(k, "text") for k in briar.get_children(printing)] == ["Ronin Games", "Gameology", "Area 52"]
+    widgets.sort_tree(briar, "sell")
+    assert [briar.item(k, "text") for k in briar.get_children(printing)] == ["Area 52", "Ronin Games", "Gameology"]
+    assert briar.heading("#0", "text") == "Card / store"
+
+
+def test_copied_rows_say_which_card_they_are(app, briar):
+    (printing,) = briar.get_children()
+    briar.selection_set(briar.get_children(printing)[0])
+    app.search_tab.copy()
+    heading, row = app.clipboard_get().split("\n")
+    got = dict(zip(heading.split("\t"), row.split("\t")))
+    assert got["Card"] == "Briar, Warden of Thorns" and got["#"] == "ROS254" and got["Finish"] == "Cold foil"
+    assert got["Store"] == "Area 52" and got["Sell"] == "6.00" and got["Stock"] == "x1 · lowest"
+
+
+def test_only_web_addresses_are_opened(app, briar, monkeypatch):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    (printing,) = briar.get_children()
+    area52, ronin, gameology = briar.get_children(printing)
+    for row in (printing, area52, gameology, ronin):
+        app.search_tab.open_page(row)
+    assert opened == ["https://ronin.example/briar"]
+    briar.selection_set(ronin)
+    briar.focus(ronin)
+    app.update()
+    assert "Ronin Games" in app.search_tab.detail.get() and "double-click" in app.search_tab.detail.get()
+
+
+def test_tabs_and_header_say_what_is_there(app, briar):
+    app.refresh_status()
+    titles = [app.nb.tab(i, "text") for i in range(app.nb.index("end"))]
+    assert titles[:3] == ["Search", "Card list", "Update prices"] and titles[3].startswith("Review")
+    assert app.fresh_var.get().startswith("Store prices:")
+
+
+def test_review_screen_names_the_store_and_counts_in_the_tab(app):
+    from pricer.importers.common import ImportWriter, Price, RawListing
+
+    con = db.connect(app.db_path)
+    w = ImportWriter(con, "gameology", "mtg", "test")
+    listing = w.write(RawListing("review-me", "Some Unknown Card", prices=[Price("buy_cash", 1.0, None)]))
+    con.execute("INSERT OR REPLACE INTO listing_match (listing_id, sku_id, status, confidence, reason, matched_at) "
+                "VALUES (?, NULL, 'review', 0.75, 'why', '')", (listing,))
+    w.finish()
+    con.close()
+    app.review_tab.load()
+    app.refresh_status()
+    t = app.review_tab.tree
+    row = next(i for i in t.get_children() if t.set(i, "title") == "Some Unknown Card")
+    assert (t.set(row, "site"), t.set(row, "status"), t.set(row, "conf")) == ("Gameology", "Review", "75%")
+    assert app.nb.tab(app.review_tab, "text") == f"Review ({len(t.get_children()):,})"
+
+
+def test_fab_editions_are_told_apart(app, fab_files):
+    """The same number is printed in two editions, at very different prices."""
+    from pricer.importers.common import Price
+
+    con = db.connect(app.db_path)
+    fabcube.load(con, *fab_files)
+    skus = dict(con.execute("SELECT edition, sku_id FROM sku JOIN printing USING (printing_id) "
+                            "WHERE collector_number = 'WTR044' AND finish = 'standard'").fetchall())
+    con.commit()
+    con.close()
+    for edition, price in (("alpha", 20.0), ("unlimited", 2.0)):
+        _offer(app, "fab", "ronin", skus[edition], f"crush-{edition}", [Price("sell", price, 1)])
+    app.search_tab.query.set("spinal crush")
+    app.search_tab.run()
+    t = app.search_tab.tree
+    assert sorted(t.set(i, "variant") for i in t.get_children()) == ["Alpha", "Unlimited"]
+    picker = review_tab.SkuPicker(app, "Spinal Crush", "fab", lambda _sku: None)
+    assert {picker.t.set(i, "tags") for i in picker.t.get_children()} == {"Alpha", "Unlimited"}
+    picker.destroy()
+
+
+def test_a_suggested_printing_is_named_with_its_edition():
+    row = {"sku_id": "x", "suggested_name": "Spinal Crush", "suggested_set": "wtr", "suggested_number": "WTR044",
+           "suggested_tags": "", "suggested_edition": "unlimited"}
+    assert review_tab._suggestion(row) == "Spinal Crush \u00b7 WTR044 \u00b7 Unlimited"
+    row |= {"suggested_name": "Sol Ring", "suggested_set": "cmm", "suggested_number": "217", "suggested_edition": None}
+    assert review_tab._suggestion(row) == "Sol Ring \u00b7 CMM #217"
+
+
+def _beside_a_value(app):
+    """What a cell needs beside its text to show it whole: the padding on both sides and 4 px of Tk's own on each."""
+    return app.px(12) + 8
+
+
+def test_a_fitted_column_shows_its_longest_value_whole(app):
+    t = app.search_tab.tree
+    text = "A VERY LONG SET CODE"
+    row = t.insert("", "end", text="A card", values=(text,))
+    app.sizers["results"].fit("set")
+    assert t.column("set", "width") >= app.f["mono"].measure(text) + _beside_a_value(app)
+    t.delete(row)
+    app.reset_columns()
+
+
+def test_the_finish_columns_show_every_finish_whole(app):
+    longest = max(FINISHES.values(), key=len)
+    for name in ("results", "list"):
+        assert app.sizers[name].defaults["finish"] >= app.f["mono_b"].measure(longest) + _beside_a_value(app), name
+    # The review screen shows the store's own words.
+    assert app.sizers["review"].defaults["finish"] >= app.f["mono"].measure("Rainbow Foil") + _beside_a_value(app)
+
+
+def test_a_fitted_column_leaves_room_for_the_cell_padding_on_a_4k_screen(app):
+    style, was = ttk.Style(app), float(app.tk.call("tk", "scaling"))
+    padding = style.configure("Cell", "padding")
+    t = app.search_tab.tree
+    text = "A VERY LONG SET CODE"
+    try:
+        app.tk.call("tk", "scaling", 2 * 96 / 72)
+        style.configure("Cell", padding=(12, 0))                        # what the window sets up at 200%
+        row = t.insert("", "end", text="A card", values=(text,))
+        app.sizers["results"].fit("set")
+        assert t.column("set", "width") >= app.f["mono"].measure(text) + 24
+        t.delete(row)
+    finally:
+        app.tk.call("tk", "scaling", was)
+        style.configure("Cell", padding=padding or (6, 0))
+        app.reset_columns()
