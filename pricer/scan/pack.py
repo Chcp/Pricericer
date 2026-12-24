@@ -11,6 +11,7 @@ import base64
 import datetime as dt
 import gzip
 import sqlite3
+import zlib
 from array import array
 from functools import lru_cache
 from importlib import resources
@@ -20,7 +21,7 @@ from pricer.labels import EDITIONS, PITCH_COLOURS, variant_label
 from pricer.scan import blob
 from pricer.search import CONDITION_ORDER
 
-VERSION = 3                                       # kept on disk between starts, so a new layout needs a new number
+VERSION = 4                                       # kept on disk between starts, so a new layout needs a new number
 FINISHES = ("nonfoil", "foil", "etched", "standard", "rainbow", "cold", "gold_cold")       # the order web/data.js knows
 RARITIES = " CURMSTFLPVB"                                                                  # the letters printed on cards
 LETTER = {"common": "C", "uncommon": "U", "rare": "R", "mythic": "M", "majestic": "M", "special": "S", "bonus": "S",
@@ -31,20 +32,30 @@ NO_PICTURE, NEW_CARD = -1, 1                                   # a card newer th
 
 
 @lru_cache(maxsize=1)
-def pictures() -> tuple[int, dict[tuple[str, str, str], tuple[int, int, int, str, bool]]]:
-    """How many fingerprints there are, and every known printing's (fingerprint, line, total, printed set code, white border).
+def _picture_file() -> bytes:
+    return resources.files("pricer.scan").joinpath("data/pictures.tsv.gz").read_bytes()
 
-    Magic printings are found by set and number, Flesh and Blood ones by the name of their picture file. A blank cell in
-    the file repeats the one above it, "+" is the next fingerprint and "-" stands for no set.
+
+@lru_cache(maxsize=1)
+def pictures() -> tuple[int, dict[tuple[str, str, str], tuple[int, int, int, str, bool, int]]]:
+    """How many fingerprints there are, and every known printing's (fingerprint, line, total, printed set code, white border,
+    fingerprint of its own).
+
+    Magic printings are found by set and number, Flesh and Blood ones by the name of their picture file. Printings with the
+    same art, frame and border share a fingerprint. Those too old to carry a number may have one of their own besides. A
+    blank cell in the file repeats the one above it, "+" is the next fingerprint, "=" the next one after that, for this
+    printing alone, and "-" stands for no set.
     """
     out, last, top = {}, ["", "", "0", "0", "", "0"], -1
-    with resources.files("pricer.scan").joinpath("data/pictures.tsv.gz").open("rb") as fh:
-        for row in gzip.decompress(fh.read()).decode("utf-8").splitlines():
-            game, set_code, number, art, *rest = row.split("\t")
-            last = [new or old for new, old in zip((game, set_code, *rest), last)]
-            if art == "+":
-                top += 1
-            out[last[0], last[1], number] = (top if art == "+" else int(art), int(last[2]), int(last[3]), last[4], last[5] == "1")
+    for row in gzip.decompress(_picture_file()).decode("utf-8").splitlines():
+        game, set_code, number, art, *rest = row.split("\t")
+        last = [new or old for new, old in zip((game, set_code, *rest), last)]
+        top += art[0] == "+"
+        shared, own = top if art[0] == "+" else int(art.rstrip("=")), NO_PICTURE
+        if art[-1] == "=":
+            top += 1
+            own = top
+        out[last[0], last[1], number] = (shared, int(last[2]), int(last[3]), last[4], last[5] == "1", own)
     return top + 1, out
 
 
@@ -70,10 +81,10 @@ def add_fresh(path: Path, prints: dict[tuple[str, str, str], bytes]) -> None:
 
 
 def stamp(con: sqlite3.Connection, fresh: int = 0) -> str:
-    """Changes when the prices, the catalogue, the matches or the new fingerprints do. The same stamp needs no new file."""
+    """Changes when the prices, the catalogue, the matches or the fingerprints do. The same stamp needs no new file."""
     run = con.execute("SELECT MAX(run_id), MAX(finished_at) FROM scrape_run").fetchone()
     row = con.execute("SELECT (SELECT MAX(rowid) FROM printing), (SELECT MAX(matched_at) FROM listing_match)").fetchone()
-    return f"{VERSION} {run[0]} {run[1]} {row[0]} {row[1]} {fresh}"
+    return f"{VERSION} {zlib.crc32(_picture_file()):08x} {run[0]} {run[1]} {row[0]} {row[1]} {fresh}"
 
 
 def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | None = None) -> tuple[bytes, dict]:
@@ -88,7 +99,8 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
     heads: list[dict] = []
     col = {k: array(t) for k, t in (("name", "I"), ("set", "H"), ("art", "i"), ("line", "B"), ("finishes", "B"), ("edition", "B"),
                                     ("variant", "H"), ("rarity", "B"), ("top", "B"), ("total", "H"), ("code", "H"),
-                                    ("low", "I"), ("next", "I"), ("bid", "I"), ("stores", "B"))}
+                                    ("low", "I"), ("next", "I"), ("bid", "I"), ("stores", "B"),
+                                    ("owner", "I"), ("owned", "I"))}      # the printings with a picture of their own, and that
     numbers: list[str] = []
     for card in _printings(con):
         first = card[0]
@@ -99,9 +111,9 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
                           "year": int(s["year"] or 0) if s else 0, "start": len(numbers)})
         parent = sets[game, set_code]["parent_code"] if (game, set_code) in sets else None
         new = (NO_PICTURE, NEW_CARD if game == "mtg" else 4, 0, parent if parent and set_code.startswith("p") else set_code,
-               False)
+               False, NO_PICTURE)
         keys = [(game, set_code, number)] if game == "mtg" else [(game, "-", picture_name(r["image_url"])) for r in card]
-        art, line, total, code, white = next((known[k] for k in keys if k in known), new)
+        art, line, total, code, white, own = next((known[k] for k in keys if k in known), new)
         if art < 0:
             art = next((order[k] for k in keys if k in order), NO_PICTURE)
             if art < 0 and first["image_url"]:
@@ -110,6 +122,9 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
         for r in card:                                          # both faces of a Marvel: take the one the stores are matched to
             if r["finish"] in FINISHES and r["sku_id"] in prices:
                 by_finish[FINISHES.index(r["finish"])] = r["sku_id"]
+        if own >= 0:
+            col["owner"].append(len(numbers))
+            col["owned"].append(own)
         numbers.append(number)
         for key, value in (("name", names[first["name"]]), ("set", len(heads) - 1), ("art", art), ("line", line),
                            ("finishes", sum(1 << i for i in by_finish)), ("edition", editions[first["edition"] or ""]),

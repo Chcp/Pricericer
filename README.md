@@ -129,11 +129,12 @@ The scan page has the same box.
 packages (`py -m pip install -e ".[scan]"`). A card it is unsure of keeps its likeliest printing and a note with the others.
 
 How it works: nothing is sent to anyone. Photos are read on the device that shows the page, by five small recognisers that
-come with Pricer (0.4 MB) and fingerprints of 75,900 card pictures (5 MB). The picture proposes which card it is and the printed
+come with Pricer (0.4 MB) and fingerprints of 78,900 card pictures (5 MB). The picture proposes which card it is and the printed
 number decides which printing. The top of the card helps: its coloured strip tells the red, yellow and blue version of a Flesh
-and Blood card apart, and its border a white-bordered Magic reprint from the original. The page also gets the catalogue and the
-latest prices in one file (about 1.6 MB), made again after a price update. When a new set is in the catalogue, the page fetches
-its small pictures from Scryfall or Legend Story Studios once and learns them by itself.
+and Blood card apart, and its border a white-bordered Magic reprint from the original. Magic cards from before mid-1998 carry no
+number: Pricer puts the printing with the likeliest colours first and asks. The page also gets the catalogue and the latest
+prices in one file (about 1.6 MB), made again after a price update. When a new set is in the catalogue, the page fetches its
+small pictures from Scryfall or Legend Story Studios once and learns them by itself.
 
 The page is only for you: its address holds a secret that changes each time Pricer starts, phones are let in only while the
 code is shown, and Pricer closes it when it closes. If the phone does not reach it, Windows treats your Wi-Fi as public: set

@@ -30,6 +30,9 @@ export class Catalogue {
     this.numbers = get("number");
     for (const k of ["name", "set", "art", "line", "finishes", "edition", "variant", "rarity", "top", "total", "code", "low", "next", "bid", "stores"]) this[k] = get(k);
     this.fresh = get("fresh");                                            // fingerprints of cards newer than the fingerprint file
+    const owned = get("owned");                                           // old printings carry no number, so they have a picture of their own as well
+    this.owner = new Map([...get("owner")].map((p, i) => [owned[i], p]));
+    this.own = new Map([...this.owner].map(([a, p]) => [p, a]));
     this.size = this.name.length;
     this.first = new Uint32Array(this.size + 1);                          // where a printing's prices start: one place per finish
     for (let p = 0, at = 0; p < this.size; p++) { this.first[p] = at; for (let f = this.finishes[p]; f; f &= f - 1) at++; this.first[p + 1] = at; }
@@ -43,8 +46,14 @@ export class Catalogue {
     head.sets.forEach((s, i) => this.bySet.set(`${s.game} ${s.code}`.toLowerCase(), i));
   }
 
-  /** The printings that share a picture. */
-  ofArt(a) { return this.artList.subarray(this.artStart[a], this.artStart[a + 1]); }
+  /** The printings that share a picture, or that look like the one printing it shows. */
+  ofArt(a) {
+    if (this.owner.has(a)) a = this.art[this.owner.get(a)];
+    return this.artList.subarray(this.artStart[a], this.artStart[a + 1]);
+  }
+
+  /** The picture closest to a printing: its own, or the one it shares. */
+  picture(p) { return this.own.get(p) ?? this.art[p]; }
 
   game(p) { return this.head.sets[this.set[p]].game; }
 

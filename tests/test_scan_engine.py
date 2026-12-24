@@ -24,6 +24,8 @@ PAGE = [("xaa", "12"), ("xaa", "87"), ("xbb", "233"), ("xaa", "201"), ("xbb", "5
 PITCHES = {"XCC001": 1, "XCC002": 2, "XCC003": 3}
 # an old card without a number, once with a black border and once with a white one
 BORDERS = {"xaa": (18, 18, 20), "xbb": (236, 234, 228)}
+# and one that was printed again in paler colours, with nothing else to tell the two apart
+PALER = {"xaa": 0, "xbb": 0.35}
 
 
 def picture(key, mark="•"):
@@ -31,13 +33,17 @@ def picture(key, mark="•"):
     return scan_cards.draw(art, [f"R {int(key[1]):04}", f"{key[0].upper()} {mark} EN"])
 
 
+def paler(s):
+    im = scan_cards.draw(10, [], border=BORDERS["xbb"])
+    return scan_cards.Image.blend(im, scan_cards.Image.new("RGB", im.size, (225, 225, 225)), PALER[s])
+
+
 @pytest.fixture(scope="module")
 def shelf(tmp_path_factory):
     """A database with the made-up cards, the fingerprints of their pictures and its price file."""
     tmp, (arts, known) = tmp_path_factory.mktemp("scan"), pack.pictures()
-    old = {("mtg", s, "300"): (pack.NO_PICTURE, 0, 0, s, s == "xbb") for s in BORDERS}
     (tmp / "cards.json").write_text("[\n" + ",\n".join(json.dumps(card(n, s, k, set_name=f"Test set {s}")) for n, s, k in
-                                                [c[:3] for c in CARDS] + [("Gull Harbour", s, "300") for s in BORDERS]) + "\n]\n",
+                                                [c[:3] for c in CARDS] + [(name, s, n) for name, n in (("Gull Harbour", "300"), ("Hollow Reed", "400")) for s in BORDERS]) + "\n]\n",
                                     encoding="utf-8")
     con = db.connect(tmp / "test.db")
     scryfall.load_cards(con, tmp / "cards.json")
@@ -51,6 +57,10 @@ def shelf(tmp_path_factory):
     fresh = {("mtg", s, n): engine.print_of(np.asarray(scan_cards.draw(art, []))) for _, s, n, art in CARDS}
     fresh |= {("fab", "-", n): engine.print_of(np.asarray(scan_cards.draw(7, [], pitch=c))) for n, c in PITCHES.items()}
     fresh |= {("mtg", s, "300"): engine.print_of(np.asarray(scan_cards.draw(8, [], border=c))) for s, c in BORDERS.items()}
+    old = {("mtg", s, "300"): (pack.NO_PICTURE, 0, 0, s, s == "xbb", pack.NO_PICTURE) for s in BORDERS}
+    first, again = arts + len(fresh), arts + len(fresh) + 1     # the two share the first one's picture, and the second has its own besides
+    fresh |= {("mtg", s, "400"): engine.print_of(np.asarray(paler(s))) for s in PALER}
+    old |= {("mtg", s, "400"): (first, 0, 0, s, True, own) for s, own in zip(PALER, (pack.NO_PICTURE, again))}
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pack, "pictures", lambda: (arts, known | old))
         yield tmp / "test.db", fresh, pack.build(con, fresh)[0]
@@ -96,6 +106,28 @@ def test_a_white_border_tells_an_old_reprint(scanner):
     assert said(scanner, found) == [((s, "300"), "sure", 1, i) for i, s in enumerate(BORDERS, 1)]
 
 
+def test_old_printings_in_other_colours_are_a_question_with_the_likelier_one_first(scanner):
+    found = scanner.scan(scan_cards.photo([paler(s) for s in PALER], 2))
+    assert [(c.state, [scanner.cat.describe(o.p)["set"] for o in c.options]) for c in found] == [("check", ["xaa", "xbb"]), ("check", ["xbb", "xaa"])]
+
+
+@pytest.mark.parametrize("size, state", [(1, "sure"), (0.7, "check")])
+def test_a_card_of_another_size_than_those_around_it_is_a_question(scanner, size, state):
+    """Its outline may hold only a part of a card. Small print that is read settles it."""
+    found = scanner.scan(scan_cards.photo([picture(k) for k in PAGE[1:]] + [scan_cards.draw(1, [])], 3, sizes={5: size}))
+    assert [c.state for c in found] == ["sure"] * 5 + [state]
+
+
+@pytest.mark.parametrize("reads, first", [((-9, -6), "140"), ((-4, 2), "233")])
+def test_blurred_small_print_does_not_overrule_the_picture(scanner, monkeypatch, reads, first):
+    cat = scanner.cat
+    pair = [next(p for p, n in enumerate(cat.numbers) if (cat.describe(p)["set"], n) == key) for key in (("xaa", "140"), ("xbb", "233"))]
+    monkeypatch.setattr(scanner, "top", lambda *_: [0] * 6)
+    monkeypatch.setattr(scanner.reader, "compare", lambda *_: {p: engine.Fit(r, 0) for p, r in zip(pair, reads)})
+    looks = engine.Way(np.zeros((4, 2)), [(cat.picture(p), like) for p, like in zip(pair, (0.8, 0.75))], int(cat.name[pair[0]]), 0.8, 0.3)
+    assert cat.numbers[scanner.printing(None, looks)[0][0].p] == first
+
+
 def test_a_promo_that_repeats_the_number_is_a_question_only_when_its_price_is_another(scanner, monkeypatch):
     cat, (found,) = scanner.cat, scanner.scan(scan_cards.photo([picture(("xbb", "310"))], 1))
     options = [cat.describe(o.p) for o in found.options]
@@ -115,8 +147,8 @@ def test_nothing_on_an_empty_table(scanner):
 @pytest.mark.parametrize("dense", [8, 4.5])
 def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense):
     cards = [picture(k, "★") for k in PAGE] + [scan_cards.draw(7, [n], pitch=c) for n, c in PITCHES.items()]
-    cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()]
-    photo = scan_cards.photo(cards, 3, dense=dense, seed=2)
+    cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()] + [paler(s) for s in PALER] + [scan_cards.draw(1, [])]
+    photo = scan_cards.photo(cards, 3, dense=dense, seed=2, sizes={13: 0.7})
     browser = scan_cards.in_the_browser(photo, shelf[2], tmp_path)
     if browser is None:
         pytest.skip("Node.js is not installed")

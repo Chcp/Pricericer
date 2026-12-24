@@ -160,10 +160,18 @@ class Catalogue:
         self.first = np.concatenate([[0], np.cumsum(np.unpackbits(self.finishes[:, None], axis=1).sum(1, dtype=np.int64))])
         order = np.argsort(num["art"], kind="stable")
         self._order, self._starts = order, np.searchsorted(num["art"][order], np.arange(self.head["arts"] + 1))
+        self.art, self.own = num["art"], dict(zip(num["owner"].tolist(), num["owned"].tolist()))      # see web/data.js
+        self._owner = {a: p for p, a in self.own.items()}
 
     def of_art(self, a: int) -> list[int]:
-        """The printings that share a picture."""
+        """The printings that share a picture, or that look like the one printing it shows."""
+        if a in self._owner:
+            a = self.art[self._owner[a]]
         return self._order[self._starts[a]:self._starts[a + 1]].tolist()
+
+    def picture(self, p: int) -> int:
+        """The picture closest to a printing: its own, or the one it shares."""
+        return self.own.get(p, int(self.art[p]))
 
     def sellers(self, p: int) -> int:
         """How many stores sell a printing, in the finish most of them sell."""
@@ -329,10 +337,10 @@ def print_texts(cat: Catalogue, p: int) -> Texts:
 # --------------------------------------------------------------------------- from a photo to cards (web/scanner.js)
 
 CARD, LEAD, SAFE, SURE = 3, 0.12, 0.15, 0.2
-ALIKE, PICTURE, CLEAR, BLUR, READ, READ_LEAD, COMMON, UNREAD = 0.3, 12, 1, 1.25, 1.5, 3, 1, -6
+ALIKE, PICTURE, PRINT, CLEAR, READ, READ_LEAD, COMMON, UNREAD = 0.3, 12, 1 / 3, 2 / 3, 1.5, 3, 0.1, -6
 TOP, OUT = 0.55, -4.5
 TELLING, LETTERS, LEGIBLE = {1, 4}, 3, 4 * 88
-REPRINT, AGAIN, COVERED = 0.5, re.compile(r"-|[psz★†]$"), 0.3
+REPRINT, AGAIN, COVERED, ODD = 0.5, re.compile(r"-|[psz★†]$"), 0.3, 1.2
 CORNERS = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float)
 
 
@@ -342,6 +350,7 @@ class Option:
     score: float
     foil: float = 0
     read: float = 0
+    like: float = 0
 
 
 @dataclass
@@ -387,6 +396,10 @@ def _side(a, b) -> float:
     return math.hypot(b[0] - a[0], b[1] - a[1])
 
 
+def _size(q: np.ndarray) -> float:
+    return math.sqrt(_side(q[0], q[1]) * _side(q[1], q[2]))
+
+
 def _apart_only(places: list[Place], share: float) -> list[Place]:
     """Drops every place that sits on a surer one."""
     out: list[Place] = []
@@ -395,6 +408,12 @@ def _apart_only(places: list[Place], share: float) -> list[Place]:
         if all(_side(a.q.mean(0), b.q.mean(0)) > share * min(slim, _side(b.q[0], b.q[1]), _side(b.q[1], b.q[2])) for b in out):
             out.append(a)
     return out
+
+
+def _odd(q, places) -> bool:
+    """Whether one of these outlines has quite another size than the four nearest to it: it may hold two cards, or half of one."""
+    near = sorted(_size(o) for o in sorted(places, key=lambda o: math.dist(o.mean(0), q.mean(0)))[1:5])
+    return len(near) > 3 and not 1 / ODD <= 2 * _size(q) / (near[1] + near[2]) <= ODD
 
 
 def _covered(q, others) -> float:
@@ -526,10 +545,16 @@ class Scanner:
         return out
 
     def printing(self, pics, m: Way) -> tuple[list[Option], bool, bool]:
-        """The printings the picture allows, best first, whether one of them is clear, and whether its small print was read."""
-        cat = self.cat
-        options = [Option(p, PICTURE * like - (REPRINT if AGAIN.search(cat.numbers[p]) else 0))
-                   for a, like in m.near if like >= m.like - ALIKE for p in cat.of_art(a) if cat.name[p] == m.name]
+        """The printings the picture allows, best first, whether one of them is clear, and whether its small print was read.
+        The further off even the best small print is, the less all of it counts. Printings that differ in no more than the
+        colours of their pictures come in the order of those, but none of them is clear."""
+        cat, met, looks = self.cat, {}, dict(m.near)
+        for a, like in m.near:
+            if like >= m.like - ALIKE:
+                for p in cat.of_art(a):
+                    if cat.name[p] == m.name and p not in met:
+                        met[p] = Option(p, PICTURE * like - (REPRINT if AGAIN.search(cat.numbers[p]) else 0), like=like)
+        options = list(met.values())
 
         fits = {}
         if len({cat.small_print(o.p) for o in options}) > 1 or cat.line[options[0].p] == 1 or m.lead < SAFE:
@@ -537,18 +562,20 @@ class Scanner:
         for o in options:
             if o.p in fits:
                 f = fits[o.p] or Fit(UNREAD, 0)
-                o.score, o.foil, o.read = o.score + f.score, f.foil, f.score
+                o.foil, o.read = f.foil, f.score
+        weight = PRINT / (1 + max(0, -max(o.read for o in options)))
         against = self.top(pics, m.q, {int(cat.top[o.p]) for o in options})
         for o in options:
-            o.score += against[cat.top[o.p]]
-        options.sort(key=lambda o: -(o.score + COMMON * math.log2(1 + cat.sellers(o.p))))
+            o.score += weight * o.read + against[cat.top[o.p]]
+        options.sort(key=lambda o: -(o.score + PICTURE * (looks.get(cat.picture(o.p), m.near[-1][1]) - o.like)
+                                     + COMMON * math.log2(1 + cat.sellers(o.p))))
         top = options[0]
 
         def out(o: Option) -> bool:                              # by its top, unless its small print says otherwise
             return against[cat.top[o.p]] <= OUT and o.read < top.read + READ_LEAD
 
         other = max((o.score for o in options if cat.small_print(o.p) != cat.small_print(top.p) and not out(o)), default=None)
-        clear = other is None or top.score - other >= CLEAR + BLUR * max(0, -top.read)
+        clear = other is None or top.score - other >= CLEAR
         return options, clear and against[cat.top[top.p]] > OUT, top.read >= READ
 
     def by_number(self, pics, ways: list[Way]) -> tuple[np.ndarray, list[Option]] | None:
@@ -644,7 +671,8 @@ class Scanner:
                 card.state, card.foil = "sure", card.options[0].foil
             elif a.known:
                 card.options, clear, read = self.printing(pics, m)
-                card.state, card.foil = "sure" if clear and (read or m.lead >= SAFE) else "check", card.options[0].foil
+                sure = clear and (read or m.lead >= SAFE and not _odd(m.q, named))
+                card.state, card.foil = "sure" if sure else "check", card.options[0].foil
             else:
                 seen: dict[int, Option] = {}
                 for art, like in m.near:

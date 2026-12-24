@@ -68,15 +68,16 @@ def draw(seed: int, lines: list[str], y: float = 0.9395, pitch: int = 0, border=
     return im
 
 
-def photo(cards: list[Image.Image], across: int, dense: float = 8, turn: float = 2.0, seed: int = 1) -> np.ndarray:
-    """The cards laid out in rows on a table, each a little askew."""
+def photo(cards: list[Image.Image], across: int, dense: float = 8, turn: float = 2.0, seed: int = 1, sizes: dict[int, float] | None = None) -> np.ndarray:
+    """The cards laid out in rows on a table, each a little askew. sizes: the cards that are larger or smaller than a real one."""
     rng, gap = random.Random(seed), 9
     rows = math.ceil(len(cards) / across)
     size = round((across * (63 + gap) + gap) * dense), round((rows * (88 + gap) + gap) * dense)
     noise = np.random.default_rng(seed).normal(0, 9, (size[1] // 4, size[0] // 4, 3)) + (134, 108, 84)
     out = Image.fromarray(noise.clip(0, 255).astype(np.uint8)).resize(size, Image.Resampling.BICUBIC)
     for i, im in enumerate(cards):
-        small = im.convert("RGBA").resize((round(63 * dense), round(88 * dense)), Image.Resampling.LANCZOS)
+        k = dense * (sizes or {}).get(i, 1)
+        small = im.convert("RGBA").resize((round(63 * k), round(88 * k)), Image.Resampling.LANCZOS)
         small = small.rotate(rng.uniform(-turn, turn), Image.Resampling.BICUBIC, expand=True)
         cx, cy = (gap + 31.5 + (i % across) * (63 + gap)) * dense, (gap + 44 + (i // across) * (88 + gap)) * dense
         out.paste(small, (round(cx - small.width / 2), round(cy - small.height / 2)), small)

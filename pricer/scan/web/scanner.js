@@ -8,9 +8,9 @@ const CARD = 3;                                                           // out
 const LEAD = 0.12, SAFE = 0.15, SURE = 0.2;                               // how far the best name must be ahead of the next: at all, without help from the small print, beyond any second look
 const ALIKE = 0.3;                                                        // pictures this close to the best one may be the card too
 const PICTURE = 12;                                                       // what a point of picture likeness weighs against the small print
-const CLEAR = 1, BLUR = 1.25;                                             // how far the best printing must be ahead of the next one, and how much further for every step its small print is off
+const PRINT = 1 / 3, CLEAR = 2 / 3;                                       // what a point of small print weighs once the name is known, and how far the best printing must be ahead of the next one
 const READ = 1.5, READ_LEAD = 3;                                          // small print that names a card by itself: read letter for letter, and far ahead
-const COMMON = 1;                                                         // what twice as many stores selling a printing is worth when the small print leaves a doubt
+const COMMON = 0.1;                                                       // what twice as many stores selling a printing is worth
 const UNREAD = -6;                                                        // what a printing without a number scores where others have one
 const TOP = 0.55, OUT = -4.5;                                             // what the look of the top weighs against the small print, and when it rules a printing out
 const TELLING = new Set([1, 4]), LETTERS = 3;                             // the kinds of small print long enough for that, and the letters that must be seen to try
@@ -18,15 +18,23 @@ const LEGIBLE = 4 * 88;                                                   // pix
 
 const REPRINT = 0.5, AGAIN = /-|[psz★†]$/;                               // The List, stamped promos, numbered copies and misprints repeat a card, number and all: take the original first
 const COVERED = 0.3;                                                      // a nameless place that lies this much on named cards is not a card
+const ODD = 1.2;                                                          // an outline this many times larger or smaller than those around it may hold two cards, or a part of one
 
 const side = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const between = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 const middle = (q) => [(q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4];
 const apart = (a, b) => side(middle(a), middle(b));
 const slim = (q) => Math.min(side(q[0], q[1]), side(q[1], q[2]));
+const size = (q) => Math.sqrt(side(q[0], q[1]) * side(q[1], q[2]));
 
 /** Whether a point lies inside a card's corners. */
 const inside = ([x, y], q) => q.every((a, i) => { const b = q[(i + 1) % 4], c = q[(i + 2) % 4]; return ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) >= 0; });
+
+/** Whether one of these outlines has quite another size than the four nearest to it. */
+function odd(q, all) {
+  const near = [...all].sort((a, b) => apart(a, q) - apart(b, q)).slice(1, 5).map(size).sort((a, b) => a - b), by = 2 * size(q) / (near[1] + near[2]);
+  return near.length > 3 && Math.max(by, 1 / by) > ODD;
+}
 
 /** The share of a place that lies on some of the other ones. */
 function covered(q, others) {
@@ -165,19 +173,27 @@ export class Scanner {
     return out;
   }
 
-  /** The printings the picture allows, best first, whether one of them is clear, and whether its small print was read. */
+  /**
+   * The printings the picture allows, best first, whether one of them is clear, and whether its small print was read. The
+   * further off even the best small print is, the less all of it counts: blurred letters fit a short line better than a long one.
+   * Printings that differ in no more than the colours of their pictures come in the order of those, but none of them is clear.
+   */
   printing(pics, m) {
-    const cat = this.cat, options = [];
-    for (const a of m.near) if (a.like >= m.like - ALIKE) for (const p of cat.ofArt(a.art)) if (cat.name[p] === m.name) options.push({ p, score: PICTURE * a.like - (AGAIN.test(cat.numbers[p]) ? REPRINT : 0), foil: 0, read: 0 });
+    const cat = this.cat, options = [], met = new Set(), like = new Map(m.near.map((a) => [a.art, a.like]));
+    for (const a of m.near) if (a.like >= m.like - ALIKE) for (const p of cat.ofArt(a.art)) if (cat.name[p] === m.name && !met.has(p)) {
+      met.add(p);
+      options.push({ p, like: a.like, score: PICTURE * a.like - (AGAIN.test(cat.numbers[p]) ? REPRINT : 0), foil: 0, read: 0 });
+    }
     const several = new Set(options.map((o) => cat.print(o.p))).size > 1, fits = several || cat.line[options[0].p] === 1 || m.lead < SAFE ? this.reader.compare(pics, m.q, cat, options.map((o) => o.p)) : new Map();
-    for (const o of options) { const f = fits.get(o.p); if (f) { o.score += f.score; o.foil = f.foil; o.read = f.score; } else if (f === null) { o.score += UNREAD; o.read = UNREAD; } }
+    for (const o of options) { const f = fits.get(o.p); if (f) { o.foil = f.foil; o.read = f.score; } else if (f === null) o.read = UNREAD; }
+    const weight = PRINT / (1 + Math.max(0, -Math.max(...options.map((o) => o.read))));
     const top = this.top(pics, m.q, new Set(options.map((o) => cat.top[o.p]))), against = (o) => top[cat.top[o.p]];
-    for (const o of options) o.score += against(o);
-    const rank = new Map(options.map((o) => [o, o.score + COMMON * Math.log2(1 + cat.sellers(o.p))]));
-    options.sort((a, b) => rank.get(b) - rank.get(a));                    // small print nobody can read: the printing most stores sell goes first, and the page asks
+    for (const o of options) o.score += weight * o.read + against(o);
+    const rank = new Map(options.map((o) => [o, o.score + PICTURE * ((like.get(cat.picture(o.p)) ?? m.near.at(-1).like) - o.like) + COMMON * Math.log2(1 + cat.sellers(o.p))]));
+    options.sort((a, b) => rank.get(b) - rank.get(a));                    // where nothing tells them apart, the printing most stores sell goes first, and the page asks
     const [best] = options, out = (o) => against(o) <= OUT && o.read < best.read + READ_LEAD;            // unless its small print says otherwise
     const other = options.filter((o) => cat.print(o.p) !== cat.print(best.p) && !out(o)).sort((a, b) => b.score - a.score)[0];
-    return { options, clear: against(best) > OUT && (!other || best.score - other.score >= CLEAR + BLUR * Math.max(0, -best.read)), read: best.read >= READ };
+    return { options, clear: against(best) > OUT && (!other || best.score - other.score >= CLEAR), read: best.read >= READ };
   }
 
   /** For a picture spoiled by glare: the look-alike whose small print is there letter for letter, if there is one. */
@@ -263,7 +279,7 @@ export class Scanner {
         Object.assign(card, { state: "sure", q: a.read.q, options: a.read.options, foil: a.read.options[0].foil, by: "number" });
       } else if (known(a)) {
         const { options, clear, read } = this.printing(pics, m);
-        Object.assign(card, { state: clear && (read || m.lead >= SAFE) ? "sure" : "check", options, foil: options[0].foil });
+        Object.assign(card, { state: clear && (read || m.lead >= SAFE && !odd(m.q, named)) ? "sure" : "check", options, foil: options[0].foil });
       } else {
         const seen = new Set();
         for (const n of m.near) { const p = this.cat.ofArt(n.art)[0]; if (!seen.has(this.cat.name[p]) && seen.size < 5) { seen.add(this.cat.name[p]); card.options.push({ p, score: n.like, foil: 0 }); } }

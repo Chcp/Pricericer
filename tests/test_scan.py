@@ -96,19 +96,25 @@ def test_a_new_layout_of_the_price_file_gets_a_new_number(shop):
     """Pricer keeps the file between starts. With the old number the page would be given a file that it cannot read."""
     head, _ = blob.load(pack.build(shop)[0])
     assert (head["version"], " ".join(head["arrays"])) == (
-        3, "names number fresh name set art line finishes edition variant rarity top total code low next bid stores")
+        4, "names number fresh name set art line finishes edition variant rarity top total code low next bid stores owner owned")
 
 
-def test_price_file_is_made_again_only_when_something_changed(shop):
+def test_price_file_is_made_again_only_when_something_changed(shop, monkeypatch):
     before = pack.stamp(shop)
     assert pack.stamp(shop) == before
     shop.execute("INSERT INTO scrape_run (site_id, kind, started_at, finished_at) VALUES ('two', 'sell', '2026-12-27', '2026-12-27')")
-    assert pack.stamp(shop) != before and pack.stamp(shop, 3) != pack.stamp(shop)
+    after = pack.stamp(shop)
+    assert after != before and pack.stamp(shop, 3) != after
+    monkeypatch.setattr(pack, "_picture_file", lambda: b"the pictures of the next version")          # other fingerprints, other numbers for them
+    assert pack.stamp(shop) != after
 
 
 def test_pictures_file_is_whole():
     arts, known = pack.pictures()
-    assert len(known) > 100_000 and max(a for a, *_ in known.values()) == arts - 1
+    used = [a for shared, *_, own in known.values() for a in (shared, own)]
+    assert len(known) > 100_000 and max(used) == arts - 1 and set(range(arts)) <= set(used)
+    owned = [own for *_, own in known.values() if own >= 0]
+    assert len(owned) == len(set(owned)) > 2000 and not any(line for _, line, *_, own in known.values() if own >= 0)     # only those without a number
     head, col = blob.load((Path(pack.__file__).parent / "data" / "prints.bin").read_bytes())
     assert len(col["prints"]) == arts * 64
 
