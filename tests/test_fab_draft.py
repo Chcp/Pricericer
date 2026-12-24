@@ -103,6 +103,30 @@ def test_card_withdrawn_from_the_draft_goes_unless_a_person_chose_it(con, tmp_pa
     assert ids(con) == set() and matched_to(con) == ("unmatched", None)
 
 
+def test_number_missing_from_the_catalogue_is_not_certain(con, fab_files, draft):
+    """Stores sell reprints before the list has them: those must not pass for the older card of that name."""
+    fabcube.load(con, *fab_files)
+    m = FabMatcher(Catalogue(con, "fab"))
+    res = m.match("Truce (Blue)", raw_collector_number="HER172")
+    assert res.status == "review" and "HER172" in res.reason
+    assert m.match("Truce (Blue)", raw_collector_number="RSO219").sku_id == "fab:p3a"       # a typo of ROS219
+    assert m.match("Truce (Blue)", raw_collector_number="RSO219").status == "matched"
+    assert m.match("Truce (Red)", raw_collector_number="RSO219").status == "review"
+    assert m.match("Truce (Blue)", raw_collector_number="ROS291").status == "matched"
+    assert m.match("Truce (Blue)", raw_collector_number="ROS912").status == "review"
+
+
+def test_first_edition_foil_with_other_text(con, tmp_path):
+    card = {"unique_id": "c8", "name": "Teklo Core", "pitch": "3", "printings": [
+        printing("t1", "ARC007", "R", edition="F", art_variations=["AT"]), printing("t2", "ARC007", edition="F"),
+        printing("t3", "ARC007", "R", edition="U"), printing("t4", "ARC007", edition="U")]}
+    fabcube.load(con, *write(tmp_path, "arc", [card], []))
+    m = FabMatcher(Catalogue(con, "fab"))
+    res = m.match("Teklo Core (1st Edition Rainbow Foil)", raw_collector_number="ARC007")
+    assert (res.status, res.sku_id) == ("matched", "fab:t1")
+    assert m.match("Teklo Core (Rainbow Foil)", raw_collector_number="ARC007").sku_id == "fab:t3"
+
+
 def test_half_written_draft_is_ignored(con, tmp_path, fab_files):
     bad = write(tmp_path, "bad", [{"name": "No id", "printings": [{"id": "IAR010"}]}], [IAR])
     assert fabcube.load(con, *fab_files, bad)["draft"] == 0

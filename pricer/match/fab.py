@@ -11,7 +11,7 @@ import difflib
 import re
 
 from pricer.match.catalogue import Catalogue
-from pricer.match.result import MatchResult, unmatched
+from pricer.match.result import MATCHED_AT, MatchResult, unmatched
 from pricer.match.scoring import choose
 from pricer.util import norm_name
 
@@ -47,6 +47,13 @@ def parse_text(*texts: str | None) -> dict:
     if m:
         out["pitch"] = PITCH_WORDS[m.group(1) or m.group(2)]
     return out
+
+
+def swapped(a: str, b: str) -> bool:
+    """True if two neighbouring characters changed places, as stores type them: ASP019 for APS019."""
+    diff = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+    return (len(a) == len(b) and len(diff) == 2 and diff[1] == diff[0] + 1
+            and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
 
 
 def clean_name(title: str) -> str:
@@ -89,6 +96,13 @@ class FabMatcher:
                 if close:
                     cands = list(self.cat.by_name[close[0]])
                     method, conf, reason = "fuzzy", 0.65, f"closest name {close[0]!r}"
+            if cands and number and conf >= MATCHED_AT:
+                typo = [p for p in cands if swapped(number.lower(), (p.collector_number or "").lower())
+                        and info["pitch"] in (None, p.pitch)]
+                if typo:
+                    cands = typo
+                else:                   # a printing the catalogue does not have yet, not the older one it does have
+                    conf, reason = 0.6, f"card number {number} is not in the catalogue"
         if not cands:
             return unmatched(f"no FaB printing for {raw_title!r} ({number or 'no card id'})")
         if info["pitch"]:
@@ -107,10 +121,10 @@ class FabMatcher:
             notes.append(f"site says {edition} edition; catalogue has no edition split for this card")
             conf = min(conf, 0.85)
             edition = None
+        if edition:         # 1st edition Arcane Rising foils have other text: compare art within the edition only
+            with_finish = [p for p in with_finish if p.edition == edition]
 
         def bonus(p):
-            if edition:
-                return 3.0 if p.edition == edition else -3.0
             return 0.5 if p.edition in ("none", "unlimited") else 0.0
 
         ch = choose(with_finish, info["tags"] & STRONG, set(), STRONG, bonus=bonus)
