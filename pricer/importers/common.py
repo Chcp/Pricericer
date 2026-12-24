@@ -12,6 +12,10 @@ from pricer import db
 from pricer.util import now_iso
 
 
+# Best first. ANY = the store sells the card without stating a condition.
+CONDITION_ORDER = ("NM", "LP", "MP", "HP", "DMG", "ANY")
+
+
 @dataclass
 class Price:
     side: str               # sell | buy_cash | buy_credit
@@ -103,13 +107,14 @@ def unique_keys(keys: list[str]) -> list[str]:
 class ImportWriter:
     """Upserts listings and writes change-only observations inside one scrape_run."""
 
-    def __init__(self, con: sqlite3.Connection, site_id: str, game: str, source: str, currency: str = "AUD"):
+    def __init__(self, con: sqlite3.Connection, site_id: str, game: str, source: str, currency: str = "AUD",
+                 kind: str = "import"):
         self.con = con
         self.site_id = site_id
         self.game = game
         self.currency = currency
         self.ts = now_iso()
-        self.run_id = db.start_run(con, "import", site_id, source)
+        self.run_id = db.start_run(con, kind, site_id, source)
         self.counts = {"rows_seen": 0, "rows_new": 0, "rows_changed": 0, "rows_unchanged": 0}
 
     def write(self, item: RawListing) -> int:

@@ -12,9 +12,10 @@ import re
 from pricer.match.catalogue import Catalogue
 from pricer.match.result import MatchResult, unmatched
 from pricer.match.scoring import choose
+from pricer.match.setnames import PROMO_BUCKETS, candidates
 from pricer.match.variants import (
     FOIL_TAGS, FRAME_TAGS, WEAK_TAGS, clean_title, normalize_collector_number, parse_variant_text,
-    split_name_and_paren,
+    split_name_and_paren, strip_trailing_variant_words,
 )
 from pricer.util import norm_name
 
@@ -23,7 +24,7 @@ FINISHES = {"nonfoil": "nonfoil", "foil": "foil", "etched": "etched", "foil etch
             "normal": "nonfoil", "non foil": "nonfoil", "regular": "nonfoil"}
 
 # Site set codes that are not Scryfall codes. Extend in the set_alias table without code changes.
-BUILTIN_ALIASES = {"list": "plst"}
+BUILTIN_ALIASES = {"list": "plst", "psld": "sld"}
 
 
 class MtgMatcher:
@@ -43,7 +44,23 @@ class MtgMatcher:
         for s in self.cat.sets_by_name.get(norm_name(set_name), []):
             if s not in out:
                 out.append(s)
-        return out
+        return out or self._sets_by_store_name(set_name)
+
+    def _sets_by_store_name(self, set_name: str | None) -> list[str]:
+        """The first reading of a store's own set name that is a catalogue set."""
+        for kind, value in candidates(set_name):
+            if kind == "code":
+                found = [value] if value in self.cat.sets else []
+            else:
+                found = list(self.cat.sets_by_name.get(value, []))
+            if kind == "promos-of":
+                found = ["p" + s for s in found if "p" + s in self.cat.sets]
+            elif kind == "commander-of":
+                found = [c for s in found for c in self.cat.children.get(s, [])
+                         if self.cat.sets[c]["set_type"] == "commander"]
+            if found:
+                return found
+        return []
 
     def related_sets(self, sets: list[str]) -> list[str]:
         """Child and sibling sets (tokens, promos, commander decks) to try when the name is missing."""
@@ -60,6 +77,10 @@ class MtgMatcher:
     def match(self, raw_title: str, raw_set_code: str | None, raw_set: str | None, raw_finish: str | None,
               raw_variant: str | None = None, raw_collector_number: str | None = None,
               raw_multiverse_id: str | None = None) -> MatchResult:
+        m = re.search(r"\s+#(\d+[a-z]?)(?=\s|$)", raw_title, re.I)     # MagicCards.com.au: "Plains #262"
+        if m:
+            raw_title = raw_title[:m.start()] + raw_title[m.end():]
+            raw_collector_number = raw_collector_number or m.group(1)
         title, title_tags = clean_title(raw_title, raw_set_code)
         name, paren = split_name_and_paren(title)
         pv = parse_variant_text(paren)
@@ -73,7 +94,11 @@ class MtgMatcher:
         code = (raw_set_code or "").strip().lower()
         if code.startswith("pp"):          # Gameology "PPLCI" = promo pack printing of LCI
             tags.add("promopack")
-        if code.endswith("&"):             # Gameology "AFR&" = AFR embossed ampersand promos
+        if re.search(r"\bprerelease\b", raw_set or "", re.I):   # one collector number, two stamps: 189s and 189p
+            tags.add("prerelease")
+        elif re.search(r"\bpromo pack\b", raw_set or "", re.I):
+            tags.add("promopack")
+        if code.endswith("&") or (raw_set or "").strip().endswith("&"):             # Gameology "AFR&" = AFR embossed ampersand promos
             tags.add("embossed")
         if any(re.fullmatch(r"[A-Z0-9]{3,5}", u) for u in unknown):   # The List: original set code in Variant
             list_origin = next(u for u in unknown if re.fullmatch(r"[A-Z0-9]{3,5}", u)).lower()
@@ -97,6 +122,8 @@ class MtgMatcher:
                                 reason=f"Multiverse ID {raw_multiverse_id} is {hit[0].name}")
 
         sets = self.resolve_sets(raw_set_code, raw_set)
+        if not sets and norm_name(raw_set) in PROMO_BUCKETS:
+            return self._from_promos(name, number, finish, tags)
         if not sets:
             return unmatched(f"unknown set {raw_set_code!r} ({raw_set})")
 
@@ -113,6 +140,15 @@ class MtgMatcher:
             names += [norm_name(right), norm_name(left)]
             unknown = [*unknown, left]
         cands, used_sets = self._by_name(sets, names)
+        if not cands:                    # "Aven Courier Extended Art": the variant is written into the name
+            short, words = strip_trailing_variant_words(name)
+            if words:
+                cands, used_sets = self._by_name(sets, [norm_name(short)])
+                if cands:
+                    tags |= words
+        if not cands:                    # the store's code and set name can disagree: SPE beside "Marvel Universe"
+            by_name = [s for s in self._sets_by_store_name(raw_set) if s not in sets]
+            cands, used_sets = self._by_name(by_name, names)
         if not cands:
             cands, used_sets = self._by_name(self.related_sets(sets), names)
 
@@ -171,6 +207,17 @@ class MtgMatcher:
         if method_cap:
             method, conf, reason = method_cap
         return self._finish(cands, finish, method, conf, tags, reason=reason)
+
+    def _from_promos(self, name: str, number: str | None, finish: str, tags: set[str]) -> MatchResult:
+        """A card a store files under "Prerelease Cards", "FNM Promos" and the like: any promo set may hold it."""
+        cands = [p for p in self.cat.by_front_name.get(norm_name(name), []) if p.set_code in self.cat.promo_sets]
+        if not cands:
+            return unmatched(f"no promo printing of {name!r}")
+        hit = [p for p in cands if number and p.number_norm == number]
+        if len({p.set_code for p in hit}) == 1:
+            return self._finish(hit, finish, "promo+number", 0.9, tags, number_used=True, flavor=True)
+        return self._finish(hit or cands, finish, "promo", 0.6, tags,
+                            reason="store lists it under a general promo heading")
 
     def _by_name(self, sets: list[str], names: list[str]):
         for n in names:

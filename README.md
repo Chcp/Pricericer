@@ -14,7 +14,8 @@ This is **Phase 1 (Foundation)** of the design in
 - a matcher that maps each store listing to a catalogue SKU with a method and confidence,
 - a match report and a review queue for the rows the matcher is unsure about.
 
-Collectors (scrapers), the Pricer search UI, FX, alerts and weekly scheduling come in later phases.
+It also collects **sale prices from 39 Australian stores** by itself (see [Store sale prices](#store-sale-prices)). FX and
+alerts come in later phases.
 
 ## Desktop app: Pricer.exe
 
@@ -46,6 +47,40 @@ powershell -ExecutionPolicy Bypass -File packaging\build_exe.ps1 -Shortcut
 This makes `dist\Pricer.exe` and, with `-Shortcut`, a Pricer shortcut on your Desktop. From source you can
 also run `py -m pricer.gui`.
 
+## Store sale prices
+
+**DATA FEED > UPDATE STORE PRICES** (or `pricer update-stores`) reads what every store in
+[`pricer/stores.py`](pricer/stores.py), MTG Mate and MagicCards.com.au have in stock, MTG and FaB singles, and matches it to the catalogue. Tick
+**Update every week by itself** to have Windows run it on Sundays at 9:00, or as soon as the PC is next on; Pricer does
+not need to be open. Its log is `reports\store_update.log`.
+
+```powershell
+pricer stores                                  # the stores and their ids
+pricer update-stores                           # all of them
+pricer update-stores --store progamers --store ronin --game mtg
+```
+
+In the search, stores are listed cheapest first. Prices are near mint unless marked `LP`, `MP`, `HP`, `DMG` or `ungraded`
+(Guf, Playmantis and FAB Wombat do not state a condition), and `LOWEST` marks the lowest near mint price where at least two
+stores have one. Only English copies in stock count: when a card sells, its price leaves the search at the next update.
+
+How it reads: these stores run on Shopify, which publishes each collection as JSON. Pricer asks one store for about one
+page a second, slows down when told to, and leaves a store that stops answering (or takes over 30 minutes) for the next
+update, keeping the prices it has. A collection shows at most 25,000 products, sold-out ones included, so the biggest
+stores are asked through Shopify's public Storefront API instead (`mtg_types` and `fab_types` in `pricer/stores.py`): it
+lists only what is in stock and has no such end. If a store is still read in part, the log says `PARTIAL` with the
+numbers, and a card that was not read is kept for three weeks before it counts as sold. Stock counts are not published,
+only whether a card is in stock.
+
+**MTG Mate and MagicCards.com.au** ask automatic readers to wait 60 and 10 seconds between pages, so a full read takes
+about 12 and 4 hours. They are read a set at a time, never-read and oldest sets first: for 15 minutes when you press the
+button, for up to 13 hours in the weekly run (`--slow-minutes` sets it on the command line). A run that is cut short
+carries on where it stopped. Both publish stock counts.
+
+To add a Shopify store, add one line to `pricer/stores.py` with the collections that hold its singles. Left out: The
+Games Cube, whose robots.txt refuses every automatic reader but Google, and Decked Out Gaming, whose robots.txt
+refuses every page of a card list after the first.
+
 ## Quick start on Windows: Pricer.bat
 
 1. Install Python 3.10 or newer from [python.org](https://www.python.org/downloads/windows/)
@@ -62,6 +97,7 @@ also run `py -m pricer.gui`.
    | 3 | Re-match and rewrite the report without downloading anything |
    | 4 | Save your decisions from an edited review queue CSV |
    | 5 / 6 / 7 | Open the latest report, the reports folder, the inputs folder |
+   | 8 | Update store sale prices from the web |
 
 ## Install on Windows (command line)
 
@@ -147,7 +183,7 @@ pricer match
 | `card_set` | Set, both games |
 | `printing` | Card printing. MTG id = Scryfall id; FaB id = fab-cube printing `unique_id` |
 | `sku` | Printing x finish: `mtg:<scryfall id>:<nonfoil/foil/etched>`, `fab:<printing id>` (FaB foiling is part of the printing) |
-| `site` | Store or market (seeded with MTG Mate, Gameology, Good Games, Fluke and Box, Card Merchant, TCGplayer as anchor) |
+| `site` | Store or market (seeded with the stores in `pricer/stores.py`, MTG Mate, MagicCards.com.au, Card Merchant, and TCGplayer as anchor) |
 | `listing` | A store's own product, with its raw title, set, variant, collector number and finish |
 | `listing_match` | Listing -> SKU, with status (matched / review / unmatched), method, confidence and reason |
 | `observation` | A price on a listing: side (`sell`, `buy_cash`, `buy_credit`), condition, language, price in native currency, qty (stock, or how many a store will buy; 0 = not buying). Change-only |
@@ -173,7 +209,8 @@ The matcher stops at the first rung that gives one answer:
 
 FaB uses the card id (e.g. `ROS254`) plus foiling, edition (1st / unlimited / alpha) and art
 variation (Marvel, extended art). Sets are resolved from the site's set code, the `set_alias`
-table, then the set name. Anything under 0.8 goes to the review queue.
+table, then the set name, then the names stores use instead (`Commander: Kaldheim`, `Promo Pack: ...`, see
+`pricer/match/setnames.py`). Anything under 0.8 goes to the review queue.
 
 ## Tests
 

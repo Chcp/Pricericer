@@ -77,6 +77,10 @@ def apply(root: tk.Tk) -> dict[str, tkfont.Font]:
     s.configure("Panel.TLabel", background=PANEL, foreground=TEXT)
     s.configure("Muted.TLabel", background=BG, foreground=MUTED)
     s.configure("PanelMuted.TLabel", background=PANEL, foreground=MUTED)
+    s.configure("Panel.TCheckbutton", background=PANEL, foreground=TEXT, focuscolor=PANEL,
+                indicatorbackground=PANEL_2, indicatorforeground=ACCENT)
+    s.map("Panel.TCheckbutton", background=[("active", PANEL)], foreground=[("disabled", MUTED)],
+          indicatorbackground=[("disabled", PANEL)])
     s.configure("Section.TLabel", background=BG, foreground=MUTED, font=f["small"])
     s.configure("PanelSection.TLabel", background=PANEL, foreground=MUTED, font=f["small"])
     s.configure("Wordmark.TLabel", background=PANEL, foreground=TEXT, font=f["title"])
@@ -154,6 +158,7 @@ def style_tree(t: ttk.Treeview) -> None:
     t.tag_configure("odd", background=PANEL_2)
     t.tag_configure("cont", foreground=MUTED)
     t.tag_configure("best", foreground=UP)
+    t.tag_configure("low", foreground=ACCENT)
     t.tag_configure("ask", foreground=DOWN)
     t.tag_configure("warn", foreground=WARN)
 

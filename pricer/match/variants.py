@@ -9,6 +9,7 @@ The matcher compares the two sets.
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 from dataclasses import dataclass, field
 
 # Tags that describe the card frame/treatment. Mismatches on these mean a different printing.
@@ -74,6 +75,9 @@ PHRASES = {
     "oil slick": {"oilslick"},
     "silver scroll foil": {"silverfoil"},
     "silver scroll": {"silverfoil"},
+    "foil": set(),                       # the finish says it already
+    "non foil": set(),
+    "nonfoil": set(),
     "rainbow foil": {"rainbowfoil"},
     "embossed foil": {"embossed"},
     "embossed": {"embossed"},
@@ -178,7 +182,7 @@ def split_name_and_paren(raw: str) -> tuple[str, str | None]:
 def normalize_collector_number(num: str | None) -> str | None:
     if not num:
         return None
-    n = num.strip().lower()
+    n = unquote(num.strip()).lower()                    # MTG Mate, read from its links: "2%E2%98%85" is 2★
     m = re.match(r"^0*(\d.*)$", n)
     return m.group(1) if m else n
 
@@ -223,21 +227,25 @@ def clean_title(raw: str, set_code: str | None = None) -> tuple[str, set[str]]:
                     break
                 name_words.append(w)
             t = " ".join(name_words) or head
-            t = _strip_trailing_variant_words(t)
+            t = strip_trailing_variant_words(t)[0]
     return t, tags
 
 
-def _strip_trailing_variant_words(t: str) -> str:
+def strip_trailing_variant_words(t: str) -> tuple[str, set[str]]:
+    """'Aven Courier Extended Art' -> ('Aven Courier', {'extendedart'})."""
     words = t.split()
+    found: set[str] = set()
     while len(words) > 1:
         tags, ok = phrase_tags(words[-1])
         if ok and tags or words[-1].lower() in ("surge", "textured", "scrolls"):
             words.pop()
+            found |= tags if ok else set()
             continue
         if len(words) > 2:
             tags, ok = phrase_tags(" ".join(words[-2:]))
             if ok and tags:
                 words = words[:-2]
+                found |= tags
                 continue
         break
-    return " ".join(words)
+    return " ".join(words), found

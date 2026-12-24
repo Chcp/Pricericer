@@ -37,11 +37,13 @@ class Catalogue:
         self.sets: dict[str, dict] = {}
         self.sets_by_name: dict[str, list[str]] = defaultdict(list)
         self.children: dict[str, list[str]] = defaultdict(list)
-        for r in con.execute("SELECT set_code, name, name_norm, parent_code FROM card_set WHERE game = ?", (game,)):
+        for r in con.execute("SELECT set_code, name, name_norm, parent_code, set_type FROM card_set WHERE game = ?", (game,)):
             self.sets[r["set_code"]] = dict(r)
             self.sets_by_name[r["name_norm"]].append(r["set_code"])
             if r["parent_code"]:
                 self.children[r["parent_code"]].append(r["set_code"])
+        self.promo_sets = {c for c, r in self.sets.items() if r["set_type"] == "promo"}
+        self.by_front_name: dict[str, list[Printing]] = defaultdict(list)
         self.by_set_name: dict[tuple, list[Printing]] = defaultdict(list)
         self.by_set_number: dict[tuple, list[Printing]] = defaultdict(list)
         self.by_number: dict[str, list[Printing]] = defaultdict(list)
@@ -74,6 +76,8 @@ class Catalogue:
                 self.by_set_number[(p.set_code, p.number_norm)].append(p)
                 self.by_number[p.number_norm].append(p)
             self.by_name[p.name_norm].append(p)
+            for n in {p.name_norm, p.front_norm}:
+                self.by_front_name[n].append(p)
             for mv in (r["multiverse_ids"] or "").split():
                 self.by_multiverse[mv].append(p)
             self.by_set[p.set_code].append(p)

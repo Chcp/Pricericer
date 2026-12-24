@@ -10,7 +10,7 @@ from pricer.match.mtg import MtgMatcher
 from pricer.match.result import MatchResult
 from pricer.util import now_iso
 
-MATCHER_VERSION = "3"
+MATCHER_VERSION = "4"
 
 
 def load_aliases(con: sqlite3.Connection, site_id: str, game: str) -> dict[str, str]:
@@ -41,8 +41,11 @@ def ensure_sku(con: sqlite3.Connection, result: MatchResult, game: str) -> None:
 
 
 def match_listings(con: sqlite3.Connection, site_id: str | None = None, game: str | None = None,
-                   rematch: bool = True) -> dict:
-    """Match every listing (optionally one site/game). Rows a person reviewed are never touched."""
+                   rematch: bool = True, retry_open: bool = False) -> dict:
+    """Match every listing (optionally one site/game). Rows a person reviewed are never touched.
+
+    rematch=False leaves listings that have a result alone; retry_open=True then still retries those without a
+    certain match, e.g. after new sets were added to the catalogue."""
     where, params = ["(m.reviewed IS NULL OR m.reviewed = 0)"], []
     if site_id:
         where.append("l.site_id = ?")
@@ -51,7 +54,7 @@ def match_listings(con: sqlite3.Connection, site_id: str | None = None, game: st
         where.append("l.game = ?")
         params.append(game)
     if not rematch:
-        where.append("m.listing_id IS NULL")
+        where.append("(m.listing_id IS NULL OR m.status != 'matched')" if retry_open else "m.listing_id IS NULL")
     rows = con.execute(
         f"""SELECT l.* FROM listing l LEFT JOIN listing_match m ON m.listing_id = l.listing_id
             WHERE {' AND '.join(where)} ORDER BY l.site_id, l.listing_id""",
