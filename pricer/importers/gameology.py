@@ -46,7 +46,8 @@ def parse_rows(rows: list[dict]) -> list[RawListing]:
 
 
 def run(con: sqlite3.Connection, path: str) -> dict:
+    items = parse_rows(read_export(path))  # parsed first, so a bad file changes nothing
     writer = ImportWriter(con, SITE_ID, GAME, source=str(path))
-    for item in parse_rows(read_export(path)):
+    for item in items:
         writer.write(item)
     return writer.finish()

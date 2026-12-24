@@ -16,11 +16,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Callable, Iterator
+from collections.abc import Callable, Iterator
 
-from pricer import __version__
 from pricer.stores import Store
-from pricer.util import norm_name
+from pricer.util import USER_AGENT, norm_name
 
 PAGE_SIZE = 250
 MAX_PAGES = 100            # the shop system refuses page 101
@@ -33,7 +32,6 @@ API = "/api/2026-10/graphql.json"   # an expired version is answered by the olde
 # Without the country a store may answer for its default market, where some cards in stock here count as unavailable.
 QUERY = """query @inContext(country:AU){products(first:%d,sortKey:ID,query:%s%s){pageInfo{hasNextPage endCursor}
 nodes{id title handle vendor productType createdAt variants(first:30){nodes{title sku availableForSale price{amount}}}}}}"""
-USER_AGENT = f"Pricer/{__version__} (personal card price tool)"
 
 
 class StoreError(Exception):
@@ -140,8 +138,11 @@ class Client:
         """
         since, cursor, page, asked = "", "", 0, 0
         while max_pages is None or page < max_pages:
-            wanted = f'available_for_sale:true AND product_type:"{product_type}"' + (f' AND created_at:>="{since}"' if since else "")
-            found = self.query(QUERY % (PAGE_SIZE, json.dumps(wanted), f",after:{json.dumps(cursor)}" if cursor else ""))["products"]
+            wanted = f'available_for_sale:true AND product_type:"{product_type}"'
+            if since:
+                wanted += f' AND created_at:>="{since}"'
+            after = f",after:{json.dumps(cursor)}" if cursor else ""
+            found = self.query(QUERY % (PAGE_SIZE, json.dumps(wanted), after))["products"]
             page, asked = page + 1, asked + 1
             if found["nodes"]:
                 yield page, [_as_product(n) for n in found["nodes"]]

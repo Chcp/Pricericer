@@ -43,7 +43,8 @@ def site_summary(con: sqlite3.Connection) -> list[dict]:
 def methods(con: sqlite3.Connection) -> list[sqlite3.Row]:
     return con.execute(
         """SELECT l.site_id, l.game,
-                  CASE WHEN m.method LIKE '%:first-of-%' THEN substr(m.method, 1, instr(m.method, ':') - 1) || ' (same-frame alt art)'
+                  CASE WHEN m.method LIKE '%:first-of-%'
+                       THEN substr(m.method, 1, instr(m.method, ':') - 1) || ' (same-frame alt art)'
                        ELSE COALESCE(m.method, '(none)') END AS method,
                   m.status, COUNT(*) AS n
            FROM listing l LEFT JOIN listing_match m ON m.listing_id = l.listing_id
@@ -54,7 +55,8 @@ def methods(con: sqlite3.Connection) -> list[sqlite3.Row]:
 def overlap(con: sqlite3.Connection) -> list[dict]:
     """How many SKUs each two imported sites share. The scraped stores are left out: that would be 700 pairs."""
     out = []
-    sites = con.execute("SELECT DISTINCT site_id, game FROM listing WHERE site_key NOT LIKE 'shopify:%' AND site_key NOT LIKE 'web:%'").fetchall()
+    sites = con.execute("""SELECT DISTINCT site_id, game FROM listing
+                           WHERE site_key NOT LIKE 'shopify:%' AND site_key NOT LIKE 'web:%'""").fetchall()
     by_game: dict[str, list[str]] = {}
     for r in sites:
         by_game.setdefault(r["game"], []).append(r["site_id"])
@@ -160,7 +162,7 @@ def review_rows(con: sqlite3.Connection, statuses=("review", "unmatched")) -> li
         f"""SELECT l.listing_id, l.site_id, l.game, l.raw_set_code, l.raw_set, l.raw_title, l.raw_variant,
                    l.raw_collector_number, l.raw_finish, m.status, m.confidence, m.method, m.reason, m.sku_id,
                    p.name AS suggested_name, p.set_code AS suggested_set, p.collector_number AS suggested_number,
-                   p.variant_tags AS suggested_tags
+                   p.variant_tags AS suggested_tags, p.edition AS suggested_edition
             FROM listing l JOIN listing_match m USING (listing_id)
             LEFT JOIN sku k ON k.sku_id = m.sku_id LEFT JOIN printing p ON p.printing_id = k.printing_id
             WHERE m.status IN ({q}) AND m.reviewed = 0

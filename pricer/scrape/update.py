@@ -9,8 +9,8 @@ import datetime as dt
 import queue
 import sqlite3
 import threading
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Callable, Iterable
 
 from pricer.importers.common import ImportWriter
 from pricer.scrape.parse import parse
@@ -49,61 +49,67 @@ class Result:
 
 
 def _read_store(client: Client, games: Iterable[str], max_pages: int, set_names: set[str], emit: Callable) -> None:
-    store = client.store
     down = ""                      # once the store stops answering, nothing more is asked of it in this run
     for game in games:
-        handles = list(store.mtg if game == "mtg" else store.fab)
-        if not handles:
-            continue
-        seen: set[int] = set()
-        complete, problems, listed = True, [], None
+        if client.store.mtg if game == "mtg" else client.store.fab:
+            down = _read_game(client, game, max_pages, set_names, down, emit)
 
-        def take(products):
-            fresh = [p for p in products if p.get("id") not in seen]
-            seen.update(p["id"] for p in fresh)
-            emit("page", store, game, ([p["id"] for p in fresh], [x for p in fresh for x in parse(store, game, p)]))
-        waiting = list(handles)
-        expanded = False
-        if down:
-            complete = False
-            problems.append(down)
-        types = store.mtg_types if game == "mtg" else store.fab_types
-        if types and not down:
-            try:
-                for kind in types:
-                    for _page, products in client.in_stock(kind, max_pages if max_pages < MAX_PAGES else None):
-                        take(products)
-                waiting = []
-                complete = max_pages >= MAX_PAGES
-            except QueryRefused as e:
-                problems.append(f"{e}, so its collections were read instead")
-            except StoreError as e:
-                complete, down = False, str(e)
-                problems.append(str(e))
-        while waiting and not down:
-            handle = waiting.pop(0)
-            try:
-                page = 0
-                for page, products in client.pages(handle, max_pages):
+
+def _read_game(client: Client, game: str, max_pages: int, set_names: set[str], down: str, emit: Callable) -> str:
+    """Send one game's cards page by page. Returns why the store stopped answering, if it has."""
+    store = client.store
+    handles = list(store.mtg if game == "mtg" else store.fab)
+    seen: set[int] = set()
+    complete, problems, listed = True, [], None
+
+    def take(products):
+        fresh = [p for p in products if p.get("id") not in seen]
+        seen.update(p["id"] for p in fresh)
+        emit("page", store, game, ([p["id"] for p in fresh], [x for p in fresh for x in parse(store, game, p)]))
+
+    waiting = list(handles)
+    expanded = False
+    if down:
+        complete = False
+        problems.append(down)
+    types = store.mtg_types if game == "mtg" else store.fab_types
+    if types and not down:
+        try:
+            for kind in types:
+                for _page, products in client.in_stock(kind, max_pages if max_pages < MAX_PAGES else None):
                     take(products)
-                if page >= min(max_pages, MAX_PAGES):                       # there may be more behind the limit
-                    size = client.collection_size(handle)
-                    if size is None or size > page * PAGE_SIZE:
-                        complete = False
-                        listed = max(listed or 0, size or 0) or None
-                        if store.by_set and game == "mtg" and not expanded and max_pages >= MAX_PAGES:
-                            expanded = True
-                            waiting += [h for h in client.set_collections(set_names) if h not in handles]
-            except CollectionGone as e:
-                complete = False
-                problems.append(f"{handle}: {e}")
-            except StoreError as e:
-                complete = False
-                down = str(e)
-                problems.append(f"{handle}: {e}")
-        if listed and len(seen) >= listed and not problems:
-            complete = True                                                  # the other collections filled the gap
-        emit("end", store, game, (len(seen), listed, complete, problems))
+            waiting = []
+            complete = max_pages >= MAX_PAGES
+        except QueryRefused as e:
+            problems.append(f"{e}, so its collections were read instead")
+        except StoreError as e:
+            complete, down = False, str(e)
+            problems.append(str(e))
+    while waiting and not down:
+        handle = waiting.pop(0)
+        try:
+            page = 0
+            for page, products in client.pages(handle, max_pages):  # noqa: B007 - read after the loop
+                take(products)
+            if page >= min(max_pages, MAX_PAGES):                       # there may be more behind the limit
+                size = client.collection_size(handle)
+                if size is None or size > page * PAGE_SIZE:
+                    complete = False
+                    listed = max(listed or 0, size or 0) or None
+                    if store.by_set and game == "mtg" and not expanded and max_pages >= MAX_PAGES:
+                        expanded = True
+                        waiting += [h for h in client.set_collections(set_names) if h not in handles]
+        except CollectionGone as e:
+            complete = False
+            problems.append(f"{handle}: {e}")
+        except StoreError as e:
+            complete = False
+            down = str(e)
+            problems.append(f"{handle}: {e}")
+    if listed and len(seen) >= listed and not problems:
+        complete = True                                                  # the other collections filled the gap
+    emit("end", store, game, (len(seen), listed, complete, problems))
+    return down
 
 
 def update_stores(con: sqlite3.Connection, store_ids: Iterable[str] | None = None, games: Iterable[str] = GAMES,
@@ -223,10 +229,5 @@ def retire(con: sqlite3.Connection, writer: ImportWriter, product_ids: set[str],
     cutoff = (dt.datetime.fromisoformat(writer.ts) - dt.timedelta(days=STALE_DAYS)).isoformat()
     gone = [r for r in rows if res.complete or r["last_seen"] < cutoff
             or (r["site_key"].startswith("shopify:") and r["site_product_id"] in product_ids)]
-    con.executemany(
-        """INSERT INTO observation (listing_id, side, condition, language, price, currency, qty, first_seen, last_seen,
-               run_id) VALUES (?, 'sell', ?, ?, ?, ?, 0, ?, ?, ?)""",
-        [(r["listing_id"], r["condition"], r["language"], r["price"], r["currency"], writer.ts, writer.ts, writer.run_id)
-         for r in gone],
-    )
+    writer.mark_sold(gone)
     return len(gone)

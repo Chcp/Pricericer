@@ -26,7 +26,6 @@ EDITION = {"A": "alpha", "F": "first", "U": "unlimited", "N": "none"}
 ART = {"EA": "extendedart", "FA": "fullart", "AA": "alt_art", "AB": "alt_border", "AT": "alt_text", "HS": "half_size"}
 RARITY = {"C": "common", "R": "rare", "S": "super_rare", "M": "majestic", "L": "legendary", "F": "fabled",
           "T": "token", "V": "marvel", "P": "promo", "B": "basic"}
-PITCH = {"1": "red", "2": "yellow", "3": "blue"}
 
 
 def download_files(dest_dir: Path | None = None) -> tuple[Path, Path]:

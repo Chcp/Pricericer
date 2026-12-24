@@ -60,8 +60,9 @@ def write_inventory(con: sqlite3.Connection, rows: list[dict], source: str) -> i
 
 def run(con: sqlite3.Connection, path: str) -> dict:
     rows = _rows(path)
+    items = parse_rows(rows)  # parsed first, so a bad file changes nothing
     writer = ImportWriter(con, SITE_ID, GAME, source=str(path))
-    for item in parse_rows(rows):
+    for item in items:
         writer.write(item)
     inv = write_inventory(con, rows, source="fab-selling-list")
     result = writer.finish()

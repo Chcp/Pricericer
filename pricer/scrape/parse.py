@@ -25,15 +25,18 @@ from pricer.util import norm_name, parse_money
 
 # ---- condition, language, finish ------------------------------------------------------------------------------
 
-_CONDITIONS = [
-    ("DMG", r"damaged|dmg|poor"),
+# In the order they are looked for: "Lightly Played" also contains "Played", so the longer wordings come first.
+_CONDITIONS = [(code, re.compile(rf"\b(?:{words})\b")) for code, words in (
     ("HP", r"heavily played|heavy play(?:ed)?|hp"),
-    ("MP", r"moderately played|moderate play|played|mp|good"),
     ("LP", r"lightly played|light(?:ly)? play(?:ed)?|slightly played|excellent|lp|sp"),
+    ("DMG", r"damaged|dmg|poor"),
+    ("MP", r"moderately played|moderate play|played|mp|good"),
     ("NM", r"near mint|mint|nm(?:/m)?|m/nm"),
-]
-_LANGUAGES = ("japanese", "chinese", "korean", "german", "french", "italian", "spanish", "portuguese", "russian",
-              "non english", "simplified", "traditional")
+)]
+_FOREIGN = re.compile(r"\b(?:japanese|chinese|korean|german|french|italian|spanish|portuguese|russian|non english|"
+                      r"simplified|traditional)\b")
+_NOT_AN_ORDINARY_COPY = re.compile(r"\b(?:signed|graded|psa \d+|bgs|cgc|artist proof|misprint|double[- ]sided token|art card|"
+                                   r"oversized?)\b", re.I)
 _NOT_SINGLES = re.compile(r"sealed|booster|\bdecks?\b|\bbox(?:es)?\b|sleeves|playmats?|accessor|supplies|bundle|binder|"
                           r"\bdice\b|\bpacks?\b", re.I)
 _OTHER_GAMES = re.compile(r"pok[eé]mon|yu-?gi-?oh|lorcana|one piece|digimon|star wars|riftbound|dragon ball|gundam|"
@@ -42,19 +45,11 @@ _OTHER_GAMES = re.compile(r"pok[eé]mon|yu-?gi-?oh|lorcana|one piece|digimon|sta
 
 def condition(text: str) -> str | None:
     t = text.lower().replace("-", " ")
-    # "Lightly Played" also contains "Played", so the longer wordings are looked for first
-    for code in ("HP", "LP", "DMG"):
-        if re.search(rf"\b(?:{dict(_CONDITIONS)[code]})\b", t):
-            return code
-    for code in ("MP", "NM"):
-        if re.search(rf"\b(?:{dict(_CONDITIONS)[code]})\b", t):
-            return code
-    return None
+    return next((code for code, words in _CONDITIONS if words.search(t)), None)
 
 
 def foreign(text: str) -> bool:
-    t = text.lower().replace("-", " ")
-    return any(re.search(rf"\b{w}\b", t) for w in _LANGUAGES)
+    return bool(_FOREIGN.search(text.lower().replace("-", " ")))
 
 
 def _tags(p: dict) -> list[str]:
@@ -210,7 +205,7 @@ def parse_mtg(store: Store, p: dict) -> list[RawListing]:
     if _NOT_SINGLES.search(kind) or _OTHER_GAMES.search(f"{kind} {p.get('vendor') or ''}"):
         return []
     title = p.get("title") or ""
-    if re.search(r"\b(?:signed|graded|psa \d+|bgs|cgc|artist proof|misprint|double[- ]sided token|art card|oversized?)\b", title, re.I) or _foreign_title(title):
+    if _NOT_AN_ORDINARY_COPY.search(title) or _foreign_title(title):
         return []
     base = _Mtg(p, tags)
     out: dict[str, RawListing] = {}

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import sqlite3
-from typing import Callable
+from collections.abc import Callable
 
 from pricer.util import fetch_json
 

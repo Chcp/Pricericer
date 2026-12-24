@@ -1,22 +1,19 @@
 # Pricer
 
-A local price database for Australian Magic: The Gathering and Flesh and Blood stores. It keeps every
-store's buy and sell prices against one canonical card identity, so the same printing can be compared
-across sites.
+A price database and desktop app for Australian Magic: The Gathering and Flesh and Blood singles. It keeps every
+store's sale prices and buylist bids against one card identity, so the same printing can be compared across stores.
 
-This is **Phase 1 (Foundation)** of the design in
-[Pricer data model and app architecture](https://claude.ai/artifact/Q8URm5jbYtoUvyotrYG2qq):
+- Sale prices from 39 Australian stores, collected by itself (see [Store sale prices](#store-sale-prices)).
+- Buylist bids from the MTG Mate and Gameology CSV exports, and the Good Games FaB sell-price sheet.
+- US market prices for FaB to compare them with (see [US market prices](#us-market-prices-fab)).
+- A pasted card list priced in one go, and turned into a sale post (see [Card lists](#card-lists)).
 
-- a SQLite database with the proposed schema,
-- the MTG catalogue from [Scryfall bulk data](https://scryfall.com/docs/api/bulk-data) and the FaB
-  catalogue from [fab-cube](https://github.com/the-fab-cube/flesh-and-blood-cards), plus the newest sets from the
-  draft of its next release (`DRAFT` in `pricer/catalog/fabcube.py` names the branch),
-- importers for the MTG Mate and Gameology buylist CSVs and the Good Games FaB sell-price sheet,
-- a matcher that maps each store listing to a catalogue SKU with a method and confidence,
-- a match report and a review queue for the rows the matcher is unsure about.
-
-It also collects **sale prices from 39 Australian stores** by itself (see [Store sale prices](#store-sale-prices)), and US
-market prices for FaB to compare them with (see [US market prices](#us-market-prices-fab)). Alerts come in a later phase.
+Underneath are a SQLite database, the MTG catalogue from [Scryfall bulk data](https://scryfall.com/docs/api/bulk-data),
+the FaB catalogue from [fab-cube](https://github.com/the-fab-cube/flesh-and-blood-cards) plus the newest sets from the
+draft of its next release (`DRAFT` in `pricer/catalog/fabcube.py` names the branch), and a matcher that maps each store
+listing to a printing with a method and confidence. The design is in
+[Pricer data model and app architecture](https://claude.ai/artifact/Q8URm5jbYtoUvyotrYG2qq). Price alerts are not
+built yet.
 
 ## Desktop app: Pricer.exe
 
@@ -24,17 +21,23 @@ A self-contained Windows app (no Python needed to run it) with four tabs:
 
 | Tab | What it does |
 | --- | --- |
-| Update prices | Pick the store CSVs (or drop them in the inputs folder), then Full refresh, Import + match, or Re-match. Progress shows in the log. |
-| Search | Every store's buy and sell price for each printing and finish. Click a column heading to sort. |
+| Search | One line per printing and finish: the cheapest sale price, the best cash bid and how close the two are. Open a line to see every store's sale price, stock and bids. |
 | Card list | Paste a card list and get the lowest sale price and highest buylist price for every card (see [Card lists](#card-lists)). |
-| Review matches | The listings the matcher was unsure about: Accept suggestion, Choose printing (searches the catalogue) or No match. Select several rows with Ctrl/Shift. |
+| Update prices | Update the store prices, turn on the weekly run, import the buylist CSVs (chosen there or dropped in the inputs folder), refresh everything or re-match. Progress shows in the log. |
+| Review | The listings the matcher was unsure about: Accept suggestion, Choose printing (searches the catalogue) or No match. Select several rows with Ctrl/Shift. |
+
+In a search, the card you named comes first, then names that start with those words. With more than ten printings each
+starts as one line (**Expand all** opens them), and at most 200 printings are shown. Double-click a store's line to open
+its page in the browser. Ctrl+C, or the right-click menu, copies the picked rows to paste into a sheet.
+
+Keys: Ctrl+F goes to the search box, Ctrl+1 to Ctrl+4 to a tab, and Ctrl+Enter prices the pasted list.
 
 **View > Scaling bar** shows a slider (75% to 200%) that resizes the whole interface; Ctrl +, Ctrl - and
 Ctrl 0 do the same from the keyboard. The size you choose is remembered.
 
-Drag the divider between two column headings to resize a column on Price board or Reconcile, or double-click it
-to fit the contents. Widths are remembered; in a window too small for them the
-columns you widened give way, CARD first, so the prices stay in view. **View > Reset column widths** restores the defaults.
+Drag the divider between two column headings to resize a column, or double-click it to fit the contents. Widths are
+remembered; in a window too small for them the columns you widened give way, the names first, so the prices stay in
+view. **View > Reset column widths** restores the defaults.
 
 Everything lives in the app's own folder: `inputs`, `reports` and `data` (the live database, `data\pricer.db`).
 That is this repository when you run from source or from `dist\Pricer.exe`, and `Documents\Pricer` if the exe is moved
@@ -52,9 +55,9 @@ also run `py -m pricer.gui`.
 
 ## Card lists
 
-**CARD LIST** (or `pricer list deck.txt --out priced.csv`) reads a pasted list and finds, for every card, the lowest near
+**Card list** (or `pricer list deck.txt --out priced.csv`) reads a pasted list and finds, for every card, the lowest near
 mint sale price and the highest cash bid across the stores. The summary gives both totals, what is not for sale or not
-recognised, and how many cards each store would get. **SAVE CSV** and **COPY TABLE** give every line with its prices.
+recognised, and how many cards each store would get. **Save CSV** and **Copy table** give every line with its prices.
 The format is recognised by itself:
 
 | Format | Looks like |
@@ -75,7 +78,7 @@ The saved CSV is itself a Pricer list: paste it back later to price the same car
 - Quantities follow the stock and buy limits stores publish. Most publish neither, and are taken to have enough.
 - Bids are cash. The CSV also has the same store's credit price.
 
-**SALE POST** (or `--post post.txt`) turns the priced list into plain text for Facebook, a forum or a chat. Cards are grouped
+**Sale post** (or `--post post.txt`) turns the priced list into plain text for Facebook, a forum or a chat. Cards are grouped
 by foil and non-foil, then by treatment (showcase, borderless, extended art, Marvel ...), each with its set or card id,
 edition and lowest store price, with a subtotal per group and a total at the end:
 
@@ -96,7 +99,7 @@ check, such as those whose edition the list does not give: they are priced as th
 
 ## Store sale prices
 
-**DATA FEED > UPDATE STORE PRICES** (or `pricer update-stores`) reads what every store in
+**Update prices > Update store prices** (or `pricer update-stores`) reads what every store in
 [`pricer/stores.py`](pricer/stores.py), MTG Mate and MagicCards.com.au have in stock, MTG and FaB singles, and matches it to the catalogue. Tick
 **Update every week by itself** to have Windows run it on Sundays at 9:00, or as soon as the PC is next on; Pricer does
 not need to be open. Its log is `reports\store_update.log`.
@@ -108,7 +111,7 @@ pricer update-stores --store progamers --store ronin --game mtg
 ```
 
 In the search, stores are listed cheapest first. Prices are near mint unless marked `LP`, `MP`, `HP`, `DMG` or `ungraded`
-(Guf, Playmantis and FAB Wombat do not state a condition), and `LOWEST` marks the lowest near mint price where at least two
+(Guf, Playmantis and FAB Wombat do not state a condition), and `lowest` marks the lowest near mint price where at least two
 stores have one. Only English copies in stock count: when a card sells, its price leaves the search at the next update.
 
 How it reads: these stores run on Shopify, which publishes each collection as JSON. Pricer asks one store for about one
@@ -131,15 +134,15 @@ refuses every page of a card list after the first.
 ## US market prices (FaB)
 
 The same update reads TCGplayer's market price for every FaB single from [TCGCSV](https://tcgcsv.com), a daily copy that
-is free for programs to use, and the day's USD rate from [Frankfurter](https://frankfurter.dev). They show on the price
-board as `A$54.31 (US$35.67)`, on a line of their own called `TCGPLAYER (US MARKET)` below the stores.
+is free for programs to use, and the day's USD rate from [Frankfurter](https://frankfurter.dev). They show in the
+search on a line of their own called `TCGplayer (US market)`, below the stores: the price in AUD with the US price beside it.
 
 - It is what the card has been selling for in the US, before postage, GST and the bank's margin. It is a reference, not a
-  store: it is never marked `LOWEST`, and card lists leave it out.
+  store: it is never marked `lowest`, and card lists leave it out.
 - Prices are stored in USD and converted when shown, at the newest rate. The line above the table says which rate and date.
 - A card with too few sales has no market price, and none is shown.
 - Each printing shows one US price. When two TCGplayer products land on one printing, the better match is kept and the other goes
-  to Review matches.
+  to Review.
 - `pricer update-stores --store tcgplayer` reads only these, in a minute or two. TCGCSV changes once a day and asks not to be read
   more often, so a second read on one day does nothing.
 
@@ -178,7 +181,7 @@ board as `A$54.31 (US$35.67)`, on a line of their own called `TCGPLAYER (US MARK
 The database lives at `data\pricer.db` in this folder (set `PRICER_HOME` or pass `--db` to change it).
 Downloaded catalogues are cached next to it under `catalogue\`.
 
-## Run Phase 1
+## Run from the command line
 
 Download both catalogues, import the three exports, match and write the report in one go:
 
@@ -284,4 +287,4 @@ py -m pip install -e ".[dev]"
 py -m pytest
 ```
 
-GitHub Actions runs the tests on Windows and Ubuntu.
+GitHub Actions runs the tests on Windows and Ubuntu, and a lint check (`ruff check`).

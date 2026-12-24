@@ -10,8 +10,7 @@ from pricer.importers.common import ImportWriter, Price, RawListing
 from pricer.match.engine import match_listings
 from pricer.scrape import tcgcsv
 from pricer.scrape.shopify import Client, CollectionGone, StoreError
-from pricer.search import (aud_rates, best_bid_sites, format_results, in_aud, lowest_ask_sites, ordered_sites, search,
-                           site_label)
+from pricer.search import aud_rates, best_bid_sites, format_results, in_aud, lowest_ask_sites, ordered_sites, search, site_label
 
 
 def product(pid, name, number=None):

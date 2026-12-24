@@ -14,8 +14,14 @@ from pricer.match.result import MatchResult, unmatched
 from pricer.match.scoring import choose
 from pricer.match.setnames import PROMO_BUCKETS, candidates
 from pricer.match.variants import (
-    FOIL_TAGS, FRAME_TAGS, WEAK_TAGS, clean_title, normalize_collector_number, parse_variant_text,
-    split_name_and_paren, strip_trailing_variant_words,
+    FOIL_TAGS,
+    FRAME_TAGS,
+    WEAK_TAGS,
+    clean_title,
+    normalize_collector_number,
+    parse_variant_text,
+    split_name_and_paren,
+    strip_trailing_variant_words,
 )
 from pricer.util import norm_name
 
@@ -98,7 +104,7 @@ class MtgMatcher:
             tags.add("prerelease")
         elif re.search(r"\bpromo pack\b", raw_set or "", re.I):
             tags.add("promopack")
-        if code.endswith("&") or (raw_set or "").strip().endswith("&"):             # Gameology "AFR&" = AFR embossed ampersand promos
+        if code.endswith("&") or (raw_set or "").strip().endswith("&"):   # Gameology "AFR&" = AFR embossed ampersand promos
             tags.add("embossed")
         if any(re.fullmatch(r"[A-Z0-9]{3,5}", u) for u in unknown):   # The List: original set code in Variant
             list_origin = next(u for u in unknown if re.fullmatch(r"[A-Z0-9]{3,5}", u)).lower()
@@ -139,18 +145,18 @@ class MtgMatcher:
             left, right = name.split(" - ", 1)
             names += [norm_name(right), norm_name(left)]
             unknown = [*unknown, left]
-        cands, used_sets = self._by_name(sets, names)
+        cands = self._by_name(sets, names)
         if not cands:                    # "Aven Courier Extended Art": the variant is written into the name
             short, words = strip_trailing_variant_words(name)
             if words:
-                cands, used_sets = self._by_name(sets, [norm_name(short)])
+                cands = self._by_name(sets, [norm_name(short)])
                 if cands:
                     tags |= words
         if not cands:                    # the store's code and set name can disagree: SPE beside "Marvel Universe"
             by_name = [s for s in self._sets_by_store_name(raw_set) if s not in sets]
-            cands, used_sets = self._by_name(by_name, names)
+            cands = self._by_name(by_name, names)
         if not cands:
-            cands, used_sets = self._by_name(self.related_sets(sets), names)
+            cands = self._by_name(self.related_sets(sets), names)
 
         # 1. Collector number (exact, then the same number with a promo suffix: 269p, 4a, 203★, EMA-78)
         if number:
@@ -219,12 +225,13 @@ class MtgMatcher:
         return self._finish(hit or cands, finish, "promo", 0.6, tags,
                             reason="store lists it under a general promo heading")
 
-    def _by_name(self, sets: list[str], names: list[str]):
+    def _by_name(self, sets: list[str], names: list[str]) -> list:
+        """The printings in these sets under the first of the names that has any."""
         for n in names:
             found = [p for s in sets for p in self.cat.in_set(s, n)]
             if found:
-                return found, sets
-        return [], sets
+                return found
+        return []
 
     def _finish(self, cands, finish, method, conf, tags, reason="", number_used=False, flavor=False,
                 prefer_number: str | None = None) -> MatchResult:
