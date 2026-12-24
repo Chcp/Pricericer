@@ -365,3 +365,51 @@ def test_price_board_shows_the_us_market_in_both_currencies(app, fab_files):
     assert "US$1 = A$1.5000 (2026-12-24)" in app.search_info.get()
     gui._sort_tree(t, "sell")
     assert [t.set(i, "site") for i in t.get_children()][:2] == ["TCGPLAYER (US MARKET)", "GUF"]    # 53.51 sorts below 90
+
+
+def _double_click(app, tree, col):
+    """Double-click a column's right-hand edge with real mouse events."""
+    app.update()
+    cols = tree["columns"]
+    total = sum(tree.column(c, "width") for c in cols)
+    x = sum(tree.column(c, "width") for c in cols[:cols.index(col) + 1]) - round(tree.xview()[0] * total) - 1
+    assert tree.identify_region(x, 12) == "separator"
+    tree.event_generate("<Motion>", x=x, y=12)
+    for t in (500_000, 500_100):                                      # two presses close together are a double-click
+        tree.event_generate("<ButtonPress-1>", x=x, y=12, time=t)
+        tree.event_generate("<ButtonRelease-1>", x=x, y=12, time=t + 20)
+    app.update()
+
+
+def test_double_click_fits_a_column_on_the_review_screen(app):
+    app.geometry("1280x800")
+    app.nb.select(3)
+    app.update()
+    t = app.review_tree
+    if not t.winfo_viewable():
+        pytest.skip("window not mapped")
+    app.reset_columns()
+    row = t.insert("", "end", values=("A VERY LONG STORE NAME THAT THE DEFAULT WIDTH CANNOT HOLD",))
+    _double_click(app, t, "site")
+    assert t.column("site", "width") >= app.f["mono"].measure(t.set(row, "site"))
+    t.delete(row)
+    app.reset_columns()
+    app.nb.select(0)
+
+
+def test_percentages_sort_as_numbers(app):
+    t = gui.ttk.Treeview(app, columns=("share",), show="headings")
+    for v in ("45%", "", "100%", "9%"):
+        t.insert("", "end", values=(v,))
+    gui._sort_tree(t, "share")
+    assert [t.set(i, "share") for i in t.get_children()] == ["9%", "45%", "100%", ""]
+    t.destroy()
+
+
+def test_a_failing_message_does_not_stop_the_queue(app, monkeypatch):
+    again = []
+    monkeypatch.setattr(app, "after", lambda ms, func=None, *args: again.append(func))
+    app.q.put(("list", None))                                          # cannot be shown: showing it fails
+    with pytest.raises(TypeError):
+        app._drain_queue()
+    assert again == [app._drain_queue]

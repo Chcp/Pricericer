@@ -58,13 +58,15 @@ def connect(path: str | Path | None = None, init: bool = True) -> sqlite3.Connec
 
 
 def init_schema(con: sqlite3.Connection) -> None:
+    """Create whatever is missing. Nothing is written to a database that is up to date, so opening it never waits
+    for an update that is holding the write lock."""
     sql = resources.files("pricer").joinpath("schema.sql").read_text(encoding="utf-8")
     con.executescript(sql)
     for table, column, kind in ADDED_COLUMNS:
         if column not in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
-    con.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (SCHEMA_VERSION,))
+    if get_meta(con, "schema_version") != SCHEMA_VERSION:
+        set_meta(con, "schema_version", SCHEMA_VERSION)
     from pricer.sites import seed_sites
 
     seed_sites(con)

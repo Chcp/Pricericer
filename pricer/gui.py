@@ -562,7 +562,8 @@ class PricerApp(tk.Tk):
                     messagebox.showerror(APP_TITLE, f"The update stopped with an error:\n\n{payload}", parent=self)
         except queue.Empty:
             pass
-        self.after(100, self._drain_queue)
+        finally:
+            self.after(100, self._drain_queue)  # even when a message could not be handled
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
@@ -869,7 +870,7 @@ class PricerApp(tk.Tk):
         widths = (90, 240, 60, 110, 50, 70, 80, 60, 260, 200)
         self.review_tree = self._tree(f, "review", cols, heads, widths, numeric=("conf", "num"))
         self.review_tree.bind("<Double-1>", lambda e: self.pick_sku()
-                              if self.review_tree.identify_region(e.x, e.y) == "cell" else None)
+                              if self.review_tree.identify_region(e.x, e.y) == "cell" else None, add="+")
 
         bar = ttk.Frame(f, padding=(0, 10, 0, 0))
         bar.pack(fill="x")
@@ -1106,7 +1107,7 @@ def _sort_tree(t: ttk.Treeview, col: str) -> None:
     items = [(t.set(i, col), i) for i in t.get_children("")]
 
     def key(v):
-        s = v[0].replace("AUD", "").replace("A$", "").replace("US$", "").replace(",", "").strip().split(" ")[0]
+        s = v[0].replace("AUD", "").replace("A$", "").replace("US$", "").replace(",", "").replace("%", "").strip().split(" ")[0]
         try:
             return (0, float(s), "")
         except ValueError:
