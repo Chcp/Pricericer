@@ -18,7 +18,7 @@ FINISH = {"f": "foil", "foil": "foil", "r": "foil", "rf": "foil", "rainbow": "fo
 PLAIN = ("nonfoil", "standard")
 _TIMES = re.compile(r"x(\d{1,3})|(\d{1,3})x", re.I)
 _FAB = re.compile(r"(?:u-)?([a-z0-9]{3})(\d{3})", re.I)
-_NUMBER = re.compile(r"[a-z]*-?\d+[a-z]?|\d+[★*]", re.I)
+_NUMBER = re.compile(r"(?:[a-z0-9]{2,5}-)?[a-z]*\d+[a-z]?|\d+[★*]", re.I)
 _NEXT = re.compile(r"\d+[a-z★*]?", re.I)
 _MARKED = re.compile(r"(\d+)([frce])", re.I)                                  # "123f" is card 123 in foil, "123a" is a number
 

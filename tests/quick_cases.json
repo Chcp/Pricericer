@@ -1,0 +1,26 @@
+{
+  "sets": {"fab": ["wtr", "1hp", "mst"], "mtg": ["mh3", "2x2", "sld", "plst", "wtr2"]},
+  "cases": [
+    {"text": "WTR043", "is": {"game": "fab", "set": "wtr", "number": "WTR043", "qty": 1, "finish": "plain"}},
+    {"text": "wtr043 rf x2", "is": {"game": "fab", "set": "wtr", "number": "WTR043", "qty": 2, "finish": "foil"}},
+    {"text": "3x 1hp361 cf", "is": {"game": "fab", "set": "1hp", "number": "1HP361", "qty": 3, "finish": "cold"}},
+    {"text": "MH3 123", "is": {"game": "mtg", "set": "mh3", "number": "123", "qty": 1, "finish": "plain"}},
+    {"text": "mh3 123f x4", "is": {"game": "mtg", "set": "mh3", "number": "123", "qty": 4, "finish": "foil"}},
+    {"text": "2x2 412 etched", "is": {"game": "mtg", "set": "2x2", "number": "412", "qty": 1, "finish": "etched"}},
+    {"text": "mh3 123a", "is": {"game": "mtg", "set": "mh3", "number": "123a", "qty": 1, "finish": "plain"}},
+    {"text": "sld 1500* f", "is": {"game": "mtg", "set": "sld", "number": "1500★", "qty": 1, "finish": "foil"}},
+    {"text": "plst mh2-45", "is": {"game": "mtg", "set": "plst", "number": "mh2-45", "qty": 1, "finish": "plain"}},
+    {"text": "124", "last": {"game": "mtg", "set": "mh3"}, "is": {"game": "mtg", "set": "mh3", "number": "124", "qty": 1, "finish": "plain"}},
+    {"text": "124f x2", "last": {"game": "mtg", "set": "mh3"}, "is": {"game": "mtg", "set": "mh3", "number": "124", "qty": 2, "finish": "foil"}},
+    {"text": "44", "last": {"game": "fab", "set": "WTR"}, "is": {"game": "fab", "set": "wtr", "number": "WTR044", "qty": 1, "finish": "plain"}},
+    {"text": "7 rf", "last": {"game": "fab", "set": "WTR"}, "is": {"game": "fab", "set": "wtr", "number": "WTR007", "qty": 1, "finish": "foil"}},
+    {"text": "7f", "last": {"game": "fab", "set": "WTR"}, "is": {"game": "fab", "set": "wtr", "number": "WTR007", "qty": 1, "finish": "foil"}},
+    {"text": "124", "is": {"name": "124", "qty": 1, "finish": "plain"}},
+    {"text": "xyz043", "is": {"name": "xyz043", "qty": 1, "finish": "plain"}},
+    {"text": "Lightning Bolt foil x3", "is": {"name": "Lightning Bolt", "qty": 3, "finish": "foil"}},
+    {"text": "  sol   ring ", "is": {"name": "sol ring", "qty": 1, "finish": "plain"}},
+    {"text": "Foil", "is": {"name": "Foil", "qty": 1, "finish": "plain"}},
+    {"text": "Borrowing 100,000 Arrows", "is": {"name": "Borrowing 100,000 Arrows", "qty": 1, "finish": "plain"}},
+    {"text": "", "is": {"name": "", "qty": 1, "finish": "plain"}}
+  ]
+}

@@ -11,7 +11,7 @@ export function parse(text, known, last = null) {
     if (times) out.qty = +(times[1] ?? times[2]); else words.push(w);
   }
   if (words.length > 1 && FINISH[words.at(-1).toLowerCase()]) out.finish = FINISH[words.pop().toLowerCase()];
-  const [first = "", second, ...rest] = words, number = /^([a-z]*-?\d+[a-z]?|\d+[★*])$/i;
+  const [first = "", second, ...rest] = words, number = /^((?:[a-z0-9]{2,5}-)?[a-z]*\d+[a-z]?|\d+[★*])$/i;
   /** "123f" is card 123 in foil, unless a letter belongs to the number ("123a"). */
   const at = (game, set, n) => {
     const foil = /^(\d+)([frce])$/i.exec(n);

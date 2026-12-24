@@ -6,11 +6,11 @@ import { Reader } from "./reader.js";
 
 const CARD = 3;                                                           // outline score above which something is a card
 const LEAD = 0.12, SAFE = 0.15, SURE = 0.2;                               // how far the best name must be ahead of the next: at all, without help from the small print, beyond any second look
-const ALIKE = 0.14;                                                       // pictures this close to the best one may be the card too
+const ALIKE = 0.3;                                                        // pictures this close to the best one may be the card too
 const PICTURE = 12;                                                       // what a point of picture likeness weighs against the small print
-const CLEAR = 1;                                                          // how far the best printing must be ahead of the next one
+const CLEAR = 1, BLUR = 1.25;                                             // how far the best printing must be ahead of the next one, and how much further for every step its small print is off
 const READ = 1.5, READ_LEAD = 3;                                          // small print that names a card by itself: read letter for letter, and far ahead
-const UNREAD = -6;                                                        // small print that fits worse than this was not read, so how much worse says nothing
+const UNREAD = -6;                                                        // what a printing without a number scores where others have one
 const LEGIBLE = 4 * 88;                                                   // pixels a card must be tall for its small print to be read at all
 
 const REPRINT = 0.5;                                                      // The List repeats a card, number and all, with a small mark added: take the original first
@@ -149,10 +149,10 @@ export class Scanner {
     for (const a of m.near) if (a.like >= m.like - ALIKE) for (const p of cat.ofArt(a.art)) if (cat.name[p] === m.name) options.push({ p, score: PICTURE * a.like - (cat.numbers[p].includes("-") ? REPRINT : 0), foil: 0, read: 0 });
     const number = (o) => cat.numbers[o.p].replace(/[ps★]+$/, "").replace(/^.*-/, "") + " " + cat.code[o.p] + " " + cat.edition[o.p];
     const several = new Set(options.map(number)).size > 1, fits = several || cat.line[options[0].p] === 1 || m.lead < SAFE ? this.reader.compare(pics, m.q, cat, options.map((o) => o.p)) : new Map();
-    for (const o of options) { const f = fits.get(o.p); if (f) { o.score += Math.max(f.score, UNREAD); o.foil = f.foil; o.read = f.score; } else if (f === null) o.score += UNREAD; }
+    for (const o of options) { const f = fits.get(o.p); if (f) { o.score += f.score; o.foil = f.foil; o.read = f.score; } else if (f === null) { o.score += UNREAD; o.read = UNREAD; } }
     options.sort((a, b) => b.score - a.score);
     const other = options.find((o) => number(o) !== number(options[0]));
-    return { options, clear: !other || options[0].score - other.score >= CLEAR, read: options[0].read >= READ };
+    return { options, clear: !other || options[0].score - other.score >= CLEAR + BLUR * Math.max(0, -options[0].read), read: options[0].read >= READ };
   }
 
   /** For a picture spoiled by glare: the look-alike whose small print is there letter for letter, if there is one. */
