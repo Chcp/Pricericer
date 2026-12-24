@@ -37,7 +37,8 @@ def cmd_catalogue(args) -> int:
         print("Loading FaB catalogue from fab-cube ...", flush=True)
         r = fabcube.update(con, args.cards_file if args.game == "fab" else None,
                            args.sets_file if args.game == "fab" else None)
-        print(f"  {r['printings']:,} printings of {r['cards']:,} cards, {r['sets']:,} sets")
+        print(f"  {r['printings']:,} printings of {r['cards']:,} cards, {r['sets']:,} sets"
+              + (f" ({r['draft']:,} printings from the draft list of new sets)" if r["draft"] else ""))
     return 0
 
 
@@ -154,14 +155,18 @@ def cmd_update_stores(args) -> int:
 
     con = _con(args)
     games = [args.game] if args.game else list(GAMES)
+    refreshed = []
     if not args.no_catalogue:
         for g in _stale_catalogues(con, games):
             try:
                 cmd_catalogue(argparse.Namespace(db=args.db, game=g, cards_file=None, sets_file=None))
+                refreshed.append(g)
             except OSError as e:
                 if not con.execute("SELECT 1 FROM printing WHERE game = ? LIMIT 1", (g,)).fetchone():
                     raise
                 print(f"  could not download it ({e}); using the one already here")
+    if "fab" in refreshed:                  # seconds; a card new to the list may have been matched to its namesake
+        match_listings(con, game="fab")
     slow = [s for s in SLOW_STORES if (not args.store or s.site_id in args.store) and "mtg" in games]
     if args.max_pages < 100 and not args.store:                     # a quick test
         slow = []
