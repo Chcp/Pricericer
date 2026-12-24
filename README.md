@@ -53,7 +53,8 @@ powershell -ExecutionPolicy Bypass -File packaging\build_exe.ps1 -Shortcut
 ```
 
 This makes `dist\Pricer.exe` and, with `-Shortcut`, a Pricer shortcut on your Desktop. From source you can
-also run `py -m pricer.gui`.
+also run `py -m pricer.gui`. `packaging\check_exe.ps1` checks a new exe before it takes the place of the old one: it has to
+open, on an empty database of its own, and to carry the whole scan page.
 
 ## Card lists
 
