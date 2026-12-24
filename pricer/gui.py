@@ -391,7 +391,7 @@ class PricerApp(tk.Tk):
                        "with any _part2, _part3 ... files beside them. Blank feeds are skipped.") \
             .grid(row=len(SOURCES), column=0, columnspan=4, sticky="w", pady=(8, 0))
 
-        shops = self._panel(f, f"Store sale prices  /  {len(STORES) + len(SLOW_STORES)} Australian stores", fill="x", pady=(12, 0))
+        shops = self._panel(f, f"Store sale prices  /  {len(STORES) + len(SLOW_STORES)} Australian stores + US market prices for FaB", fill="x", pady=(12, 0))
         stores_btn = ttk.Button(shops, text="\u21bb  UPDATE STORE PRICES", style="Accent.TButton",
                                 command=lambda: self.run_job("stores"))
         stores_btn.pack(side="left")
@@ -608,7 +608,7 @@ class PricerApp(tk.Tk):
 
         cols = ("card", "set", "num", "finish", "tags", "mv", "site", "sell", "buy_cash", "buy_credit")
         heads = ("CARD", "SET", "#", "FINISH", "VARIANT", "MULTIVERSE", "STORE", "ASK  (SELL)", "BID  (CASH)", "BID  (CREDIT)")
-        widths = (230, 55, 60, 80, 140, 105, 170, 150, 120, 120)
+        widths = (230, 55, 60, 80, 140, 105, 185, 190, 120, 120)
         self.search_tree = self._tree(f, "search", cols, heads, widths, numeric=("sell", "buy_cash", "buy_credit", "num"))
 
     def _set_game(self, g: str, search: bool = True) -> None:
@@ -619,7 +619,9 @@ class PricerApp(tk.Tk):
             self.do_search()
 
     def do_search(self) -> None:
-        from pricer.search import best_bid_sites, condition_label, lowest_ask_sites, ordered_sites, search
+        from pricer.fx import latest_rate
+        from pricer.search import (aud_rates, best_bid_sites, condition_label, in_aud, lowest_ask_sites, ordered_sites,
+                                   search, site_label)
 
         q = self.search_var.get().strip()
         if not q:
@@ -628,6 +630,7 @@ class PricerApp(tk.Tk):
         try:
             con = self._read_con()
             results = search(con, q, game=game, limit=200)
+            rates, usd = aud_rates(con), latest_rate(con)
             con.close()
         except (sqlite3.Error, ValueError, TypeError) as e:
             messagebox.showerror(APP_TITLE, f"Search failed: {e}", parent=self)
@@ -651,11 +654,14 @@ class PricerApp(tk.Tk):
                         if side == "sell":
                             extra += f"  {condition_label(d, site)}" if condition_label(d, site) else ""
                             extra += "  LOWEST" if site in low else ""
-                        cells.append(("-" if price is None else f"{price:,.2f}") + extra)
+                        shown = "-" if price is None else f"{price:,.2f}" if cur == "AUD" else in_aud(sides[side], rates)
+                        cells.append(shown + extra)
                     else:
                         cells.append("")
                 tags = ["odd"] if n % 2 else []
-                if site in best and len(d["sites"]) > 1:
+                if site in d["anchors"]:
+                    tags.append("market")
+                elif site in best and len(d["sites"].keys() - d["anchors"]) > 1:
                     tags.append("best")  # the highest cash bid wins over the dimmed repeat-row style
                 elif site in low:
                     tags.append("low")
@@ -663,11 +669,14 @@ class PricerApp(tk.Tk):
                     tags.append("cont")
                 t.insert("", "end", tags=tags,
                          values=(d["name"], d["set"], d["number"], d["finish"], _pretty_tags(d["tags"]), d["multiverse"],
-                                 d["site_names"][site].upper(),
+                                 site_label(d, site).upper(),
                                  *cells))
                 first = False
             n += 1
-        self.search_info.set(f"{len(results)} printing(s)  /  AUD  /  near mint unless marked  /  x = stock on sell side, quantity wanted on bid side"
+        us = ""
+        if any(d["anchors"] for d in results):
+            us = f"  /  US market at US$1 = A${usd[0]:.4f} ({usd[1]})" if usd else "  /  no exchange rate yet: run an update"
+        self.search_info.set(f"{len(results)} printing(s)  /  AUD  /  near mint unless marked  /  x = stock on sell side, quantity wanted on bid side{us}"
                              if results else "No matches (has an update been run?)")
 
     # ----------------------------------------------------------------- Card list
@@ -1097,7 +1106,7 @@ def _sort_tree(t: ttk.Treeview, col: str) -> None:
     items = [(t.set(i, col), i) for i in t.get_children("")]
 
     def key(v):
-        s = v[0].replace("AUD", "").replace(",", "").strip().split(" ")[0]
+        s = v[0].replace("AUD", "").replace("A$", "").replace("US$", "").replace(",", "").strip().split(" ")[0]
         try:
             return (0, float(s), "")
         except ValueError:

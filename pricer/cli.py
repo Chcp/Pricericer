@@ -110,10 +110,10 @@ def cmd_alias(args) -> int:
 
 
 def cmd_search(args) -> int:
-    from pricer.search import format_results, search
+    from pricer.search import aud_rates, format_results, search
 
     con = _con(args)
-    print(format_results(search(con, " ".join(args.query), game=args.game)))
+    print(format_results(search(con, " ".join(args.query), game=args.game), aud_rates(con)))
     return 0
 
 
@@ -148,6 +148,7 @@ def cmd_stores(args) -> int:
         print(f"{s.site_id:<14} {s.name:<26} {games:<8} {s.host}{'   ' + s.notes if s.notes else ''}")
     for s in SLOW_STORES:
         print(f"{s.site_id:<14} {s.name:<26} {'MTG':<8} {s.host}   Read a set at a time, {s.interval:.0f} s apart.")
+    print(f"{'tcgplayer':<14} {'TCGplayer':<26} {'FaB':<8} US market prices in USD, for comparison. Not a store.")
     print(f"{len(STORES) + len(SLOW_STORES)} stores")
     return 0
 
@@ -172,6 +173,7 @@ def cmd_update_stores(args) -> int:
     """Collect sale prices from the stores, then match what is new."""
     from pricer.match.engine import match_listings
     from pricer.scrape.slow import SLOW_STORES, update_slow_stores
+    from pricer.scrape.tcgcsv import SOURCE
     from pricer.scrape.update import GAMES, update_stores
 
     con = _con(args)
@@ -191,11 +193,14 @@ def cmd_update_stores(args) -> int:
     slow = [s for s in SLOW_STORES if (not args.store or s.site_id in args.store) and "mtg" in games]
     if args.max_pages < 100 and not args.store:                     # a quick test
         slow = []
-    fast = [s for s in args.store or [] if s not in {x.site_id for x in SLOW_STORES}]
+    reference = "fab" in games and (SOURCE.site_id in args.store if args.store else args.max_pages >= 100)
+    fast = [s for s in args.store or [] if s not in {SOURCE.site_id, *(x.site_id for x in SLOW_STORES)}]
     results, r = [], {"matched": 0, "review": 0, "unmatched": 0}
     if fast or not args.store:
         print("Reading the stores, about one page a second each. This takes a while.", flush=True)
         results += update_stores(con, fast, games, max_pages=args.max_pages)
+    market = _update_market(con) if reference else None
+    if fast or reference or not args.store:
         r = match_listings(con, rematch=False, retry_open=True)      # so these can be searched already
     if slow and args.slow_minutes > 0:
         hours = f"{args.slow_minutes / 60:.0f} hours" if args.slow_minutes > 90 else f"{args.slow_minutes:.0f} minutes"
@@ -206,12 +211,31 @@ def cmd_update_stores(args) -> int:
         r = {k: r[k] + more[k] for k in ("matched", "review", "unmatched")}
     ok = [x for x in results if x.listings]
     offers = sum(x.listings for x in results)
-    print(f"\n{offers:,} cards in stock at {len({x.store.site_id for x in ok})} stores. "
-          f"{r['matched']:,} newly matched to a printing, {r['review']:,} to review, {r['unmatched']:,} unmatched.")
+    stock = f"{offers:,} cards in stock at {len({x.store.site_id for x in ok})} stores. " if results else ""
+    print(f"\n{stock}{r['matched']:,} newly matched to a printing, {r['review']:,} to review, {r['unmatched']:,} unmatched.")
     failed = sorted({x.store.name for x in results if not x.listings and x.problems})
     if failed:
         print(f"Not read this time (their last known prices are kept): {', '.join(failed)}")
+    if market and market.problems and not market.listings:
+        print("The US market prices were not read this time (the last known ones are kept).")
+        return 0 if ok else 1
     return 0 if ok or not failed else 1
+
+
+def _update_market(con):
+    """US market prices for Flesh and Blood and the exchange rate that turns them into AUD."""
+    from pricer import fx
+    from pricer.scrape.tcgcsv import update_reference
+
+    print("Reading US market prices for Flesh and Blood.", flush=True)
+    result = update_reference(con)
+    try:
+        rate, date = fx.update_rate(con)
+        print(f"  US$1 = A${rate:.4f} ({date})")
+    except (OSError, ValueError) as e:
+        old = fx.latest_rate(con)
+        print(f"  could not get the exchange rate ({e}); " + (f"using the one of {old[1]}" if old else "prices show in USD only"))
+    return result
 
 
 def cmd_phase1(args) -> int:

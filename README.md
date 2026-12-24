@@ -15,8 +15,8 @@ This is **Phase 1 (Foundation)** of the design in
 - a matcher that maps each store listing to a catalogue SKU with a method and confidence,
 - a match report and a review queue for the rows the matcher is unsure about.
 
-It also collects **sale prices from 39 Australian stores** by itself (see [Store sale prices](#store-sale-prices)). FX and
-alerts come in later phases.
+It also collects **sale prices from 39 Australian stores** by itself (see [Store sale prices](#store-sale-prices)), and US
+market prices for FaB to compare them with (see [US market prices](#us-market-prices-fab)). Alerts come in a later phase.
 
 ## Desktop app: Pricer.exe
 
@@ -128,6 +128,23 @@ To add a Shopify store, add one line to `pricer/stores.py` with the collections 
 Games Cube, whose robots.txt refuses every automatic reader but Google, and Decked Out Gaming, whose robots.txt
 refuses every page of a card list after the first.
 
+## US market prices (FaB)
+
+The same update reads TCGplayer's market price for every FaB single from [TCGCSV](https://tcgcsv.com), a daily copy that
+is free for programs to use, and the day's USD rate from [Frankfurter](https://frankfurter.dev). They show on the price
+board as `A$54.31 (US$35.67)`, on a line of their own called `TCGPLAYER (US MARKET)` below the stores.
+
+- It is what the card has been selling for in the US, before postage, GST and the bank's margin. It is a reference, not a
+  store: it is never marked `LOWEST`, and card lists leave it out.
+- Prices are stored in USD and converted when shown, at the newest rate. The line above the table says which rate and date.
+- A card with too few sales has no market price, and none is shown.
+- Each printing shows one US price. When two TCGplayer products land on one printing, the better match is kept and the other goes
+  to Review matches.
+- `pricer update-stores --store tcgplayer` reads only these, in a minute or two. TCGCSV changes once a day and asks not to be read
+  more often, so a second read on one day does nothing.
+
+[FaBStocks](https://www.fabstocks.net) is not read: its terms forbid collecting data with a program without written consent.
+
 ## Quick start on Windows: Pricer.bat
 
 1. Install Python 3.10 or newer from [python.org](https://www.python.org/downloads/windows/)
@@ -235,7 +252,7 @@ pricer match
 | `listing` | A store's own product, with its raw title, set, variant, collector number and finish |
 | `listing_match` | Listing -> SKU, with status (matched / review / unmatched), method, confidence and reason |
 | `observation` | A price on a listing: side (`sell`, `buy_cash`, `buy_credit`), condition, language, price in native currency, qty (stock, or how many a store will buy; 0 = not buying). Change-only |
-| `fx_rate`, `my_inventory`, `scrape_run`, `set_alias` | FX rates (Phase 3), your cards, import/scrape health log, site set-code mappings |
+| `fx_rate`, `my_inventory`, `scrape_run`, `set_alias` | AUD per unit of a currency by date, your cards, import/scrape health log, site set-code mappings |
 
 ## How matching works
 
@@ -255,7 +272,7 @@ The matcher stops at the first rung that gives one answer:
    Same-frame alternate arts (basic lands) take the first printing at 0.8.
 5. **Fuzzy name within the set** (0.65, review).
 
-FaB uses the card id (e.g. `ROS254`) plus foiling, edition (1st / unlimited / alpha) and art
+FaB uses TCGplayer's product id for TCGplayer's own prices, and otherwise the card id (e.g. `ROS254`) plus foiling, edition (1st / unlimited / alpha) and art
 variation (Marvel, extended art). Sets are resolved from the site's set code, the `set_alias`
 table, then the set name, then the names stores use instead (`Commander: Kaldheim`, `Promo Pack: ...`, see
 `pricer/match/setnames.py`). Anything under 0.8 goes to the review queue.

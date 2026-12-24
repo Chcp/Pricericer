@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 from typing import Callable, Iterator
 
+from pricer import __version__
 from pricer.stores import Store
 from pricer.util import norm_name
 
@@ -32,7 +33,7 @@ API = "/api/2026-10/graphql.json"   # an expired version is answered by the olde
 # Without the country a store may answer for its default market, where some cards in stock here count as unavailable.
 QUERY = """query @inContext(country:AU){products(first:%d,sortKey:ID,query:%s%s){pageInfo{hasNextPage endCursor}
 nodes{id title handle vendor productType createdAt variants(first:30){nodes{title sku availableForSale price{amount}}}}}}"""
-USER_AGENT = "Pricer (personal card price tool)"
+USER_AGENT = f"Pricer/{__version__} (personal card price tool)"
 
 
 class StoreError(Exception):

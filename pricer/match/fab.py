@@ -64,13 +64,39 @@ def clean_name(title: str) -> str:
     return re.sub(r"\s+", " ", t).strip(" -")
 
 
+def _same_card(p, listed_number: str | None, title: str, faces: set[str]) -> bool:
+    """Do the listing's own number and name agree with the printing? The catalogue has a few product ids on the wrong card."""
+    names = {p.name_norm, *p.name_norm.split(" // ")}
+    faces = faces | {norm_name(re.sub(r"\s+-\s+[A-Z]{3} ?\d{3}$", "", title))}               # "... - FAB 163"
+    own = (p.collector_number or "").upper()
+    numbers = CARD_ID.findall(f"{listed_number or ''} {title}".upper())
+    if numbers and own not in numbers:
+        # TCGplayer has another set code for some starter decks: ARA005 for AUA005
+        return bool(faces & names) and own[-3:] in {n[-3:] for n in numbers}
+    return any(difflib.SequenceMatcher(None, a, b).ratio() >= 0.85 or a.startswith(b + " ") or b.startswith(a + " ")
+               for a in faces if a for b in names)                                          # "Vynnset" for "Vynnset, Iron Maiden"
+
+
 class FabMatcher:
     def __init__(self, cat: Catalogue):
         self.cat = cat
 
+    def _by_tcgplayer(self, product: str, finish: str, info: dict):
+        """The one printing fab-cube gives this TCGplayer product, finish and edition, or None if it is not one."""
+        cands = [p for p in self.cat.by_tcgplayer.get(product, []) if finish in p.finishes]
+        edition = info["edition"]
+        if edition == "first" and not any(p.edition == "first" for p in cands):
+            edition = "alpha"                       # what the first two sets call their first print run
+        if edition and any(p.edition != "none" for p in cands):
+            cands = [p for p in cands if p.edition == edition]
+        if len(cands) > 1:
+            cands = [p for p in cands if set(p.tags) & STRONG == info["tags"] & STRONG]
+        return cands[0] if len(cands) == 1 else None
+
     def match(self, raw_title: str, raw_set_code: str | None = None, raw_set: str | None = None,
               raw_finish: str | None = None, raw_variant: str | None = None,
-              raw_collector_number: str | None = None, card_name: str | None = None) -> MatchResult:
+              raw_collector_number: str | None = None, card_name: str | None = None,
+              tcgplayer_id: str | None = None) -> MatchResult:
         info = parse_text(raw_finish, raw_variant, raw_title)
         finish = info["finish"] or "standard"
         number = None
@@ -85,6 +111,9 @@ class FabMatcher:
         cands = self.cat.by_number.get(number.lower(), []) if number else []
         faces = {norm_name(f) for f in re.split(r"\s*//\s*", card_name or clean_name(raw_title))} | {name_norm}
         faces.add(norm_name(re.sub(r"[()]", " ", raw_title)))       # a card called "Deep Blue" is not a blue "Deep"
+        exact = self._by_tcgplayer(tcgplayer_id, finish, info) if tcgplayer_id else None
+        if exact and _same_card(exact, raw_collector_number, raw_title, faces):
+            return MatchResult(exact.printing_id, finish, "tcgplayer_id", 0.99, "", 1)
         if cands and name_norm and not any(faces & {p.name_norm, *p.name_norm.split(" // ")} for p in cands):
             reason = f"name differs from catalogue ({cands[0].name})"
             conf = 0.75

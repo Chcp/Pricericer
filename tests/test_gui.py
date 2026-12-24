@@ -175,7 +175,7 @@ def test_store_prices_reach_the_price_board(app, monkeypatch):
     offers = {"ronin": {"sell": (8.0, None, "AUD")}, "area52": {"sell": (6.0, None, "AUD")}, "guf": {"sell": (5.0, None, "AUD")}}
     row = {"sku_id": "x", "game": "mtg", "name": "Skullclamp", "set": "DST", "number": "140", "tags": "", "finish": "nonfoil",
            "multiverse": "", "sites": offers, "conditions": {"ronin": "NM", "area52": "NM", "guf": "ANY"},
-           "site_names": {"ronin": "Ronin Games", "area52": "Area 52", "guf": "Guf"}}
+           "site_names": {"ronin": "Ronin Games", "area52": "Area 52", "guf": "Guf"}, "anchors": set()}
     monkeypatch.setattr("pricer.search.search", lambda *a, **k: [row])
     app.search_var.set("skullclamp")
     app.do_search()
@@ -340,3 +340,28 @@ def test_untouched_columns_saved_by_an_older_version_get_the_new_default(app):
     sizer = gui.ColumnSizer(t, "search", saved, app.f, flex=("card",), unscaled={"card": 230, "set": 55, "num": 60})
     assert sizer.widths() == {"card": 1451, "set": 110, "num": 90}
     t.destroy()
+
+
+def test_price_board_shows_the_us_market_in_both_currencies(app, fab_files):
+    from pricer.importers.common import ImportWriter, Price, RawListing
+    from pricer.match.engine import match_listings
+
+    con = db.connect(app.db_path)
+    fabcube.load(con, *fab_files)
+    for site, currency, price in (("guf", "AUD", 90.0), ("tcgplayer", "USD", 35.67)):
+        w = ImportWriter(con, site, "fab", "t", currency=currency)
+        w.write(RawListing("m", "Truce", raw_collector_number="ROS219", raw_finish="Normal", prices=[Price("sell", price, None)]))
+        w.finish()
+    match_listings(con, game="fab")
+    con.execute("INSERT OR REPLACE INTO fx_rate VALUES ('2026-12-24', 'USD', 1.5, 'test')")
+    con.commit()
+    con.close()
+    app.search_var.set("truce")
+    app.do_search()
+    t = app.search_tree
+    rows = {t.set(i, "site"): (t.set(i, "sell"), t.item(i, "tags")) for i in t.get_children()}
+    assert rows["GUF"][0].startswith("90.00")
+    assert rows["TCGPLAYER (US MARKET)"][0] == "A$53.51 (US$35.67)" and "market" in rows["TCGPLAYER (US MARKET)"][1]
+    assert "US$1 = A$1.5000 (2026-12-24)" in app.search_info.get()
+    gui._sort_tree(t, "sell")
+    assert [t.set(i, "site") for i in t.get_children()][:2] == ["TCGPLAYER (US MARKET)", "GUF"]    # 53.51 sorts below 90
