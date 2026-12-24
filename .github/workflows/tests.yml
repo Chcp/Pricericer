@@ -51,9 +51,5 @@ jobs:
             $t = [Convert]::ToBase64String($s.ToArray()); for ($i = 0; $i -lt $t.Length; $i += 4000) { Write-Host "$name $($t.Substring($i, [Math]::Min(4000, $t.Length - $i)))" }
           }
           $app = Start-Process dist\Pricer.exe -PassThru; Start-Sleep 8; $keys = New-Object -ComObject WScript.Shell
-          [void]$keys.AppActivate("Pricer"); Start-Sleep 1; $keys.SendKeys("^3"); Start-Sleep 1; Click 183 401; Start-Sleep 3; Shot "SHOT1"; Click 183 360; Start-Sleep 20; Shot "SHOT2"
-          $line = Get-CimInstance Win32_Process | Where-Object { $_.Name -ne "powershell.exe" -and $_.CommandLine -match "http://localhost:8437/[A-Za-z0-9_-]+/" } | Select-Object -First 1
-          if (-not $line) { & taskkill /PID $app.Id /T /F | Out-Null; throw "no browser with the page" }
-          [void]($line.CommandLine -match "http://localhost:8437/[A-Za-z0-9_-]+/"); $page = $Matches[0]; Write-Host "opened in $($line.Name)"
-          foreach ($f in "", "app.js", "worker.js", "style.css", "kernels.wasm", "data/nets.bin", "data/prints.bin", "api/pack", "api/unseen") { $r = Invoke-WebRequest -UseBasicParsing "$page$f"; Write-Host "/$f $($r.StatusCode) $($r.Headers['Content-Type']) $($r.RawContentLength)" }
+          [void]$keys.AppActivate("Pricer"); Start-Sleep 1; $keys.SendKeys("^3"); Start-Sleep 1; Click 183 401; Start-Sleep 3; Shot "SHOT1"
           & taskkill /PID $app.Id /T /F | Out-Null

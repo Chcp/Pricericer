@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk  # noqa: E402
 
 from pricer import db, gui, util  # noqa: E402
 from pricer.catalog import fabcube  # noqa: E402
-from pricer.gui import app as gui_app, common, list_tab, queries, review_tab, theme as th, widgets  # noqa: E402
+from pricer.gui import app as gui_app, common, list_tab, queries, review_tab, scan_tab, theme as th, widgets  # noqa: E402
 from pricer.labels import FINISHES  # noqa: E402
 
 
@@ -732,6 +732,22 @@ def test_typed_cards_get_prices_and_go_to_card_list(app, fab_files):
     assert "Spinal Crush" in app.list_tab.text.get("1.0", "end")
     tab.clear()
     assert not tab.lines and not tab.saved.exists()
+
+
+def test_the_phone_code_leaves_room_for_the_steps(app, monkeypatch):
+    tab = app.scan_tab
+    monkeypatch.setattr(tab.server, "allow_phone", lambda on: "http://192.0.2.7:8437/0123456789ab/" if on else None)
+    monkeypatch.setattr(tab, "_get_ready", lambda: None)
+    app.nb.select(tab)
+    app.update()
+    tab.toggle_phone()
+    app.update()
+    panel = tab.phone.master
+    assert tab.phone_help.get() == scan_tab.STEPS and not tab.about.winfo_manager()
+    assert tab.phone.winfo_y() + tab.phone.winfo_reqheight() <= panel.winfo_height()          # the last step can be read
+    assert str(ttk.Style(app).lookup("TEntry", "fieldbackground", ("readonly",))) == th.PANEL_2  # light in Tk's own theme
+    tab.toggle_phone()
+    assert tab.about.winfo_manager() and not tab.phone.winfo_manager()
 
 
 def test_a_scanned_batch_opens_in_card_list(app, fab_files, monkeypatch):

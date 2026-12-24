@@ -82,7 +82,7 @@ header .choices { flex: 1; max-width: 24rem; margin-inline: auto; }
 #cards { padding: .75rem; }
 .finder { position: relative; }
 .finder input { scroll-margin-top: 5rem; }
-.hits { position: absolute; z-index: 2; inset: calc(100% + 4px) 0 auto; max-height: 21rem; overflow: auto; border: 1px solid var(--edge); border-radius: 8px; background: var(--raised); box-shadow: 0 12px 30px #0009; }
+.hits { margin-top: 4px; max-height: 21rem; overflow: auto; border: 1px solid var(--edge); border-radius: 8px; background: var(--raised); }
 .hits button { display: flex; justify-content: space-between; align-items: center; gap: 1rem; width: 100%; padding-block: .35rem; border: 0; border-radius: 0; background: none; text-align: left; }
 .hits button:hover, .hits button.on { background: var(--accent-dim); }
 .hits p { padding: .85rem; }
@@ -202,6 +202,7 @@ body.drop::after { content: "Drop to scan"; position: fixed; z-index: 5; inset: 
   #stage { position: sticky; top: 61px; height: calc(100dvh - 61px - var(--bar)); display: grid; align-content: center; overflow: auto; }
   .photo svg, .live video { max-height: calc(100dvh - 80px - var(--bar)); }
   #cards { padding: 1rem 1.25rem; min-height: calc(100dvh - 61px - var(--bar)); }
+  .hits { position: absolute; z-index: 2; inset: 100% 0 auto; box-shadow: 0 12px 30px #0009; }
   footer { padding-inline: 1.25rem; }
   footer > button { padding-inline: 1.5rem; }
 }

@@ -31,6 +31,7 @@ NO_NETWORK = "This PC is not on a network now, so a phone cannot reach it."
 WAIT = 40                                                             # seconds without a phone before that is said
 TYPING = "A set and number, or a name: WTR043, MH3 123. Add f for foil, x2 for two. Then just 124 for the next card of the set."
 QUIET = 4                                                             # light squares round a QR code, which readers need
+ROOM = 480                                                            # a lower panel gets a smaller code, to show the steps too
 
 SIDE = 320                                                            # the width of the camera panel
 CHOICES = (("card", "Card", 230, False), ("set", "Set", 180, False), ("num", "#", 80, True),
@@ -62,8 +63,10 @@ class ScanTab(ttk.Frame):
         side.grid(row=0, column=0, sticky="nsew", padx=(0, px(12)))
         side.pack_propagate(False)
         box = panel(side, "With a camera", fill="both", expand=True)
-        wrapping(ttk.Label(box, text=ABOUT, style="Panel.TLabel")).pack(fill="x")
-        ttk.Button(box, text="Scan on this PC", style="Accent.TButton", command=self.open_here).pack(fill="x", pady=(px(14), 0))
+        self.about = wrapping(ttk.Label(box, text=ABOUT, style="Panel.TLabel"))
+        self.about.pack(fill="x")
+        self.here_button = ttk.Button(box, text="Scan on this PC", style="Accent.TButton", command=self.open_here)
+        self.here_button.pack(fill="x", pady=(px(14), 0))
         self.phone_button = ttk.Button(box, text="Let my phone connect", command=self.toggle_phone)
         self.phone_button.pack(fill="x", pady=(px(8), 0))
         self.phone_state = tk.StringVar()
@@ -94,6 +97,7 @@ class ScanTab(ttk.Frame):
         address = self.server.allow_phone(on)
         if not address:
             self.phone.pack_forget()
+            self.about.pack(fill="x", before=self.here_button)
             self.phone_button.configure(text="Let my phone connect")
             self.phone_state.set(NO_NETWORK if on else "")
             return
@@ -101,12 +105,14 @@ class ScanTab(ttk.Frame):
         self.address.set(address)
         self._draw_code(address)
         self.phone_button.configure(text="Stop letting it connect")
+        self.about.pack_forget()                                      # the code and the steps take its place
         self.phone.pack(fill="x")
         self.server.phone_seen, self.waiting_since = None, time.time()
         self._watch()
 
     def _draw_code(self, address: str) -> None:
-        code, size = qr.matrix(address), max(2, self.app.px(5))
+        self.update_idletasks()                                       # the panel's height is known only then
+        code, size = qr.matrix(address), self.app.px(5 if self.phone.master.winfo_height() >= self.app.px(ROOM) else 4)
         side = (len(code) + 2 * QUIET) * size
         self.code.delete("all")
         self.code.configure(width=side, height=side)
