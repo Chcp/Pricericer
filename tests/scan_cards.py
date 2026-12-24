@@ -16,17 +16,26 @@ from pricer.scan import engine
 W, H = 744, 1039                                               # 63 x 88 mm at 11.8 pixels per millimetre
 MM = W / 63
 MARKS = {"•": 0.32, "★": 0.75, "●": 0.9, "○": 0.9}            # the marks printed between the letters, with their size in millimetres
+PITCHES = {1: (178, 22, 26), 2: (253, 237, 4), 3: (2, 147, 218)}
 WEB = Path(engine.__file__).parent / "web"
 
 
-def draw(seed: int, lines: list[str], y: float = 0.9395) -> Image.Image:
-    """A card with a picture of its own and its small print at the bottom left."""
+def draw(seed: int, lines: list[str], y: float = 0.9395, pitch: int = 0) -> Image.Image:
+    """A card with a picture of its own and its small print at the bottom left. pitch: 1 to 3 pips and a strip in their colour."""
     rng = random.Random(seed)
     tint = [rng.randint(60, 235) for _ in range(3)]
     im = Image.new("RGB", (W, H), (18, 18, 20))
     d = ImageDraw.Draw(im)
     d.rounded_rectangle((34, 34, W - 34, H - 82), 18, tuple(tint))
-    d.rounded_rectangle((52, 50, W - 52, 104), 12, (232, 226, 212))
+    if pitch:
+        d.rectangle((34, 34, W - 34, 112), (40, 40, 46))
+        d.rectangle((120, 44, W - 120, 54), PITCHES[pitch])
+        d.rectangle((120, 56, W - 120, 108), (236, 230, 218))
+        d.ellipse((W - 136, 40, W - 44, 128), (190, 20, 32))
+        for x, y in ((88, 66), (68, 94), (108, 94))[:pitch]:
+            d.ellipse((x - 13, y - 13, x + 13, y + 13), (190, 20, 32))
+    else:
+        d.rounded_rectangle((52, 50, W - 52, 104), 12, (232, 226, 212))
     d.rounded_rectangle((52, 600, W - 52, 650), 12, (232, 226, 212))
     d.rectangle((58, 662, W - 58, H - 100), fill=(240, 236, 224))
     art = Image.new("RGB", (W - 116, 476), tuple(255 - c for c in tint))
@@ -40,7 +49,7 @@ def draw(seed: int, lines: list[str], y: float = 0.9395) -> Image.Image:
             a.polygon([(x0 + rng.randint(-r, r), y0 + rng.randint(-r, r)) for _ in range(4)], fill=colour)
     im.paste(art.filter(ImageFilter.GaussianBlur(1.2)), (58, 112))
     text, small = ImageFont.load_default(30), ImageFont.load_default(round(1.95 * MM))
-    d.text((66, 58), f"Test card {seed}", font=text, fill=(20, 20, 20))
+    d.text((160 if pitch else 66, 58), f"Test card {seed}", font=text, fill=(20, 20, 20))
     d.text((66, 606), "Creature", font=text, fill=(20, 20, 20))
     for i in range(5):
         d.text((74, 680 + 44 * i), " ".join("".join(rng.choice("aeinorstlmd") for _ in range(rng.randint(2, 9))) for _ in range(6))[:38], font=text, fill=(30, 30, 30))

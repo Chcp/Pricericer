@@ -86,6 +86,12 @@ def test_price_file_merges_finishes_and_follows_the_price_rules(shop):
     assert len(found) == sum(1 for _ in pack._printings(shop))
 
 
+def test_price_file_knows_the_pitch(shop):
+    head, col = blob.load(pack.build(shop)[0])
+    colours = {(col["names"][n], head["colours"][c]) for n, c in zip(col["name"], col["pitch"])}
+    assert {("Spinal Crush", "red"), ("Truce", "blue"), ("Briar, Warden of Thorns", ""), ("Cavern of Souls", "")} <= colours
+
+
 def test_price_file_is_made_again_only_when_something_changed(shop):
     before = pack.stamp(shop)
     assert pack.stamp(shop) == before
@@ -278,6 +284,7 @@ def test_quick_entry_finds_printings_and_names(shop):
     finder = quick.Finder(shop)
     found, names = finder.look(shop, finder.parse("wtr044 rf x2"))
     assert [(p.edition, sorted(p.skus)) for p in found] == [("alpha", ["standard"]), ("unlimited", ["rainbow", "standard"])] and not names
+    assert found[0].title == "Spinal Crush (red)"
     item = found[1].item(finder.parse("wtr044 rf x2"))
     assert (item.qty, item.finish, item.sku) == (2, "rainbow", found[1].skus["rainbow"])
     assert found[0].item(finder.parse("wtr044 rf")).finish == "standard"          # there is no foil of that edition

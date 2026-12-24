@@ -153,8 +153,9 @@ class Catalogue:
         kinds = {"B": np.uint8, "H": np.uint16, "I": np.uint32, "i": np.int32, "b": np.int8}
         num = {k: np.frombuffer(v, kinds[v.format]) for k, v in col.items() if isinstance(v, memoryview)}
         self.names, self.numbers = col["names"], col["number"]
-        self.name, self.set, self.line, self.total, self.code, self.edition, self.variant, self.rarity, self.finishes = (
-            num[k] for k in ("name", "set", "line", "total", "code", "edition", "variant", "rarity", "finishes"))
+        self.name, self.set, self.line, self.total, self.code, self.edition, self.variant, self.rarity, self.pitch, \
+            self.finishes = (num[k] for k in ("name", "set", "line", "total", "code", "edition", "variant", "rarity", "pitch",
+                                              "finishes"))
         self.low, self.stores, self.fresh = num["low"], num["stores"], num["fresh"]
         self.first = np.concatenate([[0], np.cumsum(np.unpackbits(self.finishes[:, None], axis=1).sum(1, dtype=np.int64))])
         order = np.argsort(num["art"], kind="stable")
@@ -325,6 +326,7 @@ def print_texts(cat: Catalogue, p: int) -> Texts:
 
 CARD, LEAD, SAFE, SURE = 3, 0.12, 0.15, 0.2
 ALIKE, PICTURE, CLEAR, BLUR, READ, READ_LEAD, COMMON, UNREAD = 0.3, 12, 1, 1.25, 1.5, 3, 1, -6
+STRIP, OUT = 0.55, -4.5
 TELLING, LETTERS, LEGIBLE = {1, 4}, 3, 4 * 88
 REPRINT, AGAIN, COVERED = 0.5, re.compile(r"-|[psz★†]$"), 0.3
 CORNERS = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float)
@@ -407,6 +409,13 @@ def _covered(q, others) -> float:
 
 def _for_net(rgb: np.ndarray) -> np.ndarray:
     return rgb[::-1] / np.float32(127.5) - 1                    # the nets were taught on blue, green, red
+
+
+def _whitened(rgb: np.ndarray) -> np.ndarray:
+    """Every colour measured against the white of the name bar, whatever the light."""
+    flat = np.sort(rgb.reshape(3, -1), 1)
+    white = flat[:, int(flat.shape[1] * 0.85)] + 8
+    return rgb / white[:, None, None] * 2 - 1
 
 
 class Scanner:
@@ -502,6 +511,11 @@ class Scanner:
                 out.append(Way(r, near, names[0], near[0][1], near[0][1] - other))
         return sorted(out, key=lambda w: -w.like)
 
+    def strip(self, pics, q) -> list[float]:
+        """For every pitch (none, red, yellow, blue) how much the strip along the top of the card speaks against it."""
+        d = self.nets.run("pitch", _whitened(cut(pics, q, 40, 32, (0, -0.03, 1, 0.15)))).ravel()
+        return [0, *((d - d.max()) * STRIP).tolist()]
+
     def printing(self, pics, m: Way) -> tuple[list[Option], bool, bool]:
         """The printings the picture allows, best first, whether one of them is clear, and whether its small print was read."""
         cat = self.cat
@@ -518,10 +532,18 @@ class Scanner:
             if o.p in fits:
                 f = fits[o.p] or Fit(UNREAD, 0)
                 o.score, o.foil, o.read = o.score + f.score, f.foil, f.score
+        strip = self.strip(pics, m.q) if len({cat.pitch[o.p] for o in options}) > 1 else [0] * 4
+        for o in options:
+            o.score += strip[cat.pitch[o.p]]
         options.sort(key=lambda o: -(o.score + COMMON * math.log2(1 + cat.sellers(o.p))))
         top = options[0]
-        other = max((o.score for o in options if number(o) != number(top)), default=None)
-        return options, other is None or top.score - other >= CLEAR + BLUR * max(0, -top.read), top.read >= READ
+
+        def out(o: Option) -> bool:                              # by its strip, unless its small print says otherwise
+            return strip[cat.pitch[o.p]] <= OUT and o.read < top.read + READ_LEAD
+
+        other = max((o.score for o in options if number(o) != number(top) and not out(o)), default=None)
+        clear = other is None or top.score - other >= CLEAR + BLUR * max(0, -top.read)
+        return options, clear and strip[cat.pitch[top.p]] > OUT, top.read >= READ
 
     def by_number(self, pics, ways: list[Way]) -> tuple[np.ndarray, list[Option]] | None:
         """For a picture spoiled by glare: the look-alike whose small print is there letter for letter, if there is one."""

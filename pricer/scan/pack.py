@@ -16,15 +16,16 @@ from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 
-from pricer.labels import EDITIONS, variant_label
+from pricer.labels import EDITIONS, PITCH_COLOURS, variant_label
 from pricer.scan import blob
 from pricer.search import CONDITION_ORDER
 
-VERSION = 1
+VERSION = 2
 FINISHES = ("nonfoil", "foil", "etched", "standard", "rainbow", "cold", "gold_cold")       # the order web/data.js knows
 RARITIES = " CURMSTFLPVB"                                                                  # the letters printed on cards
 LETTER = {"common": "C", "uncommon": "U", "rare": "R", "mythic": "M", "majestic": "M", "special": "S", "bonus": "S",
           "super_rare": "S", "token": "T", "fabled": "F", "legendary": "L", "promo": "P", "marvel": "V", "basic": "B"}
+PITCH = {p: i for i, p in enumerate(PITCH_COLOURS, 1)}         # the coloured strip along the top of a card: 0 is none
 NO_PICTURE, NEW_CARD = -1, 1                                   # a card newer than the picture list has the current layout
 
 
@@ -85,8 +86,8 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
     names, codes, editions, variants = _Index(), _Index(), _Index(), _Index()
     heads: list[dict] = []
     col = {k: array(t) for k, t in (("name", "I"), ("set", "H"), ("art", "i"), ("line", "B"), ("finishes", "B"), ("edition", "B"),
-                                    ("variant", "H"), ("rarity", "B"), ("total", "H"), ("code", "H"), ("low", "I"), ("next", "I"),
-                                    ("bid", "I"), ("stores", "B"))}
+                                    ("variant", "H"), ("rarity", "B"), ("pitch", "B"), ("total", "H"), ("code", "H"),
+                                    ("low", "I"), ("next", "I"), ("bid", "I"), ("stores", "B"))}
     numbers: list[str] = []
     for card in _printings(con):
         first = card[0]
@@ -111,8 +112,8 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
         for key, value in (("name", names[first["name"]]), ("set", len(heads) - 1), ("art", art), ("line", line),
                            ("finishes", sum(1 << i for i in by_finish)), ("edition", editions[first["edition"] or ""]),
                            ("variant", variants[first["variant_tags"]]),
-                           ("rarity", RARITIES.index(LETTER.get(first["rarity"], " "))), ("total", total),
-                           ("code", codes[code or set_code])):
+                           ("rarity", RARITIES.index(LETTER.get(first["rarity"], " "))),
+                           ("pitch", PITCH.get(first["pitch"], 0)), ("total", total), ("code", codes[code or set_code])):
             col[key].append(value)
         for i in sorted(by_finish):
             for key, value in zip(("low", "next", "bid", "stores"), prices.get(by_finish[i], (0, 0, 0, 0))):
@@ -122,7 +123,8 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
     head = {"version": VERSION, "made": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}", "prices": (dates or "")[:10],
             "arts": arts + len(fresh), "unseen": len(unseen), "sets": heads,
             "codes": codes.items, "editions": editions.items, "editionNames": [EDITIONS.get(e, "") for e in editions.items],
-            "variants": variants.items, "variantNames": [variant_label(v, "") for v in variants.items]}
+            "variants": variants.items, "variantNames": [variant_label(v, "") for v in variants.items],
+            "colours": ["", *PITCH_COLOURS.values()]}
     prints = array("b", b"".join(fresh.values()))
     return blob.dump(head, {"names": names.items, "number": numbers, "fresh": prints, **col}), unseen
 
@@ -143,7 +145,7 @@ class _Index(dict):
 def _printings(con: sqlite3.Connection):
     """The rows of one printing at a time, a row per finish, in the order of game, set and number."""
     rows = con.execute("""SELECT p.printing_id, p.game, p.set_code, p.collector_number, p.name, p.edition, p.variant_tags,
-                                 p.rarity, p.image_url, k.sku_id, k.finish
+                                 p.rarity, p.pitch, p.image_url, k.sku_id, k.finish
                           FROM printing p JOIN sku k ON k.printing_id = p.printing_id
                           ORDER BY p.game, p.set_code, p.collector_number, p.name, p.edition, p.variant_tags, p.rowid""")
     card, last = [], None

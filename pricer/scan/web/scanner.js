@@ -12,6 +12,7 @@ const CLEAR = 1, BLUR = 1.25;                                             // how
 const READ = 1.5, READ_LEAD = 3;                                          // small print that names a card by itself: read letter for letter, and far ahead
 const COMMON = 1;                                                         // what twice as many stores selling a printing is worth when the small print leaves a doubt
 const UNREAD = -6;                                                        // what a printing without a number scores where others have one
+const STRIP = 0.55, OUT = -4.5;                                           // what the colour of the strip weighs against the small print, and when it rules a printing out
 const TELLING = new Set([1, 4]), LETTERS = 3;                             // the kinds of small print long enough for that, and the letters that must be seen to try
 const LEGIBLE = 4 * 88;                                                   // pixels a card must be tall for its small print to be read at all
 
@@ -39,6 +40,16 @@ function covered(q, others) {
 function forNet(rgb) {
   const n = rgb.length / 3, d = new Float32Array(rgb.length);
   for (let c = 0; c < 3; c++) for (let i = 0, p = c * n, q = (2 - c) * n; i < n; i++) d[p + i] = rgb[q + i] / 127.5 - 1;
+  return d;
+}
+
+/** Every colour measured against the white of the name bar, whatever the light. */
+function whitened(rgb) {
+  const n = rgb.length / 3, d = new Float32Array(rgb.length);
+  for (let c = 0; c < rgb.length; c += n) {
+    const white = rgb.slice(c, c + n).sort()[Math.floor(n * 0.85)] + 8;
+    for (let i = c; i < c + n; i++) d[i] = rgb[i] / white * 2 - 1;
+  }
   return d;
 }
 
@@ -145,6 +156,12 @@ export class Scanner {
     return out.sort((a, b) => b.like - a.like);
   }
 
+  /** For every pitch (none, red, yellow, blue) how much the strip along the top of the card speaks against it. */
+  strip(pics, q) {
+    const { d } = this.nets.run("pitch", { c: 3, h: 32, w: 40, d: whitened(cut(pics, q, 40, 32, [0, -0.03, 1, 0.15])) }), top = Math.max(...d);
+    return [0, ...Array.from(d, (v) => (v - top) * STRIP)];
+  }
+
   /** The printings the picture allows, best first, whether one of them is clear, and whether its small print was read. */
   printing(pics, m) {
     const cat = this.cat, options = [];
@@ -152,10 +169,13 @@ export class Scanner {
     const number = (o) => cat.numbers[o.p].replace(/[psz★†]+$/, "").replace(/^.*-/, "") + " " + cat.code[o.p] + " " + cat.edition[o.p];
     const several = new Set(options.map(number)).size > 1, fits = several || cat.line[options[0].p] === 1 || m.lead < SAFE ? this.reader.compare(pics, m.q, cat, options.map((o) => o.p)) : new Map();
     for (const o of options) { const f = fits.get(o.p); if (f) { o.score += f.score; o.foil = f.foil; o.read = f.score; } else if (f === null) { o.score += UNREAD; o.read = UNREAD; } }
+    const strip = new Set(options.map((o) => cat.pitch[o.p])).size > 1 ? this.strip(pics, m.q) : [0, 0, 0, 0], against = (o) => strip[cat.pitch[o.p]];
+    for (const o of options) o.score += against(o);
     const rank = new Map(options.map((o) => [o, o.score + COMMON * Math.log2(1 + cat.sellers(o.p))]));
     options.sort((a, b) => rank.get(b) - rank.get(a));                    // small print nobody can read: the printing most stores sell goes first, and the page asks
-    const other = options.filter((o) => number(o) !== number(options[0])).sort((a, b) => b.score - a.score)[0];
-    return { options, clear: !other || options[0].score - other.score >= CLEAR + BLUR * Math.max(0, -options[0].read), read: options[0].read >= READ };
+    const [best] = options, out = (o) => against(o) <= OUT && o.read < best.read + READ_LEAD;            // unless its small print says otherwise
+    const other = options.filter((o) => number(o) !== number(best) && !out(o)).sort((a, b) => b.score - a.score)[0];
+    return { options, clear: against(best) > OUT && (!other || best.score - other.score >= CLEAR + BLUR * Math.max(0, -best.read)), read: best.read >= READ };
   }
 
   /** For a picture spoiled by glare: the look-alike whose small print is there letter for letter, if there is one. */

@@ -217,7 +217,7 @@ class ScanTab(ttk.Frame):
             row = (p, "", "", "", "")
             if isinstance(p, Printing):
                 finishes = ", ".join(dict.fromkeys(FINISHES.get(f, f) for f in p.skus))
-                row = (p.name, p.set_name, p.number, variant_label(p.variant, "", p.edition), finishes)
+                row = (p.title, p.set_name, p.number, variant_label(p.variant, "", p.edition), finishes)
             self.choices.insert("", "end", iid=str(i), values=row, tags=["odd"] if i % 2 else [])
         if self.found:
             self.choices.selection_set("0")

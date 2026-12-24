@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from pricer.cardlist import Item
+from pricer.labels import PITCH_COLOURS
 from pricer.util import norm_name
 
 FINISH = {"f": "foil", "foil": "foil", "r": "foil", "rf": "foil", "rainbow": "foil", "c": "cold", "cf": "cold", "cold": "cold",
@@ -77,7 +78,14 @@ class Printing:
     number: str
     edition: str
     variant: str
+    pitch: str = ""
     skus: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def title(self) -> str:
+        """'Debilitate (blue)', as in the card list."""
+        colour = PITCH_COLOURS.get(self.pitch)
+        return f"{self.name} ({colour})" if colour else self.name
 
     def finish(self, want: str) -> str:
         """The finish asked for if there is one, else the closest ("plain" or "foil"), else its first."""
@@ -123,7 +131,7 @@ class Finder:
 
 def _printings(con: sqlite3.Connection, where: str, args: tuple, limit: int) -> list[Printing]:
     out: dict[tuple, Printing] = {}
-    for r in con.execute(f"""SELECT p.game, p.name, p.set_code, p.collector_number, p.edition, p.variant_tags,
+    for r in con.execute(f"""SELECT p.game, p.name, p.set_code, p.collector_number, p.edition, p.variant_tags, p.pitch,
                                     k.finish, k.sku_id, s.name AS set_name
                              FROM printing p JOIN sku k ON k.printing_id = p.printing_id
                              LEFT JOIN card_set s ON s.game = p.game AND s.set_code = p.set_code
@@ -135,6 +143,6 @@ def _printings(con: sqlite3.Connection, where: str, args: tuple, limit: int) -> 
         if key not in out:
             if len(out) == limit:
                 break
-            out[key] = Printing(r["game"], r["name"], r["set_code"], r["set_name"] or r["set_code"], *key[3:])
+            out[key] = Printing(r["game"], r["name"], r["set_code"], r["set_name"] or r["set_code"], *key[3:], r["pitch"] or "")
         out[key].skus.setdefault(r["finish"], r["sku_id"])
     return list(out.values())

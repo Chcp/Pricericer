@@ -9,7 +9,7 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("PIL")
 
 from pricer import cli, db  # noqa: E402
-from pricer.catalog import scryfall  # noqa: E402
+from pricer.catalog import fabcube, scryfall  # noqa: E402
 from pricer.scan import engine, folder, pack  # noqa: E402
 from tests import scan_cards  # noqa: E402
 from tests.conftest import card  # noqa: E402
@@ -19,6 +19,8 @@ CARDS = [("Amber Falcon", "xaa", "12", 1), ("Broken Compass", "xaa", "87", 2), (
          ("Dusk Warden", "xbb", "7", 4), ("Dusk Warden", "xaa", "201", 4), ("Ember Well", "xbb", "56", 5), ("Frost Lantern", "xbb", "301", 6)]
 NAMES = {(s, n): name for name, s, n, _ in CARDS}
 PAGE = [("xaa", "12"), ("xaa", "87"), ("xbb", "233"), ("xaa", "201"), ("xbb", "56"), ("xbb", "301")]
+# the same Flesh and Blood card in three pitches: one picture, another number, and a strip in another colour
+PITCHES = {"XCC001": 1, "XCC002": 2, "XCC003": 3}
 
 
 def picture(key, mark="•"):
@@ -34,8 +36,15 @@ def shelf(tmp_path_factory):
                                     encoding="utf-8")
     con = db.connect(tmp / "test.db")
     scryfall.load_cards(con, tmp / "cards.json")
+    (tmp / "fab.json").write_text(json.dumps([
+        {"unique_id": f"u{i}", "name": "Granite Oath", "pitch": str(i), "printings": [
+            {"unique_id": f"p{i}", "id": n, "set_id": "XCC", "edition": "N", "foiling": "S", "rarity": "C", "art_variations": [],
+             "image_url": f"https://example.test/{n}.webp"}]} for n, i in PITCHES.items()]), encoding="utf-8")
+    (tmp / "sets.json").write_text(json.dumps([{"id": "XCC", "name": "Test set xcc", "printings": []}]), encoding="utf-8")
+    fabcube.load(con, tmp / "fab.json", tmp / "sets.json")
     con.commit()
     fresh = {("mtg", s, n): engine.print_of(np.asarray(scan_cards.draw(art, []))) for _, s, n, art in CARDS}
+    fresh |= {("fab", "-", n): engine.print_of(np.asarray(scan_cards.draw(7, [], pitch=c))) for n, c in PITCHES.items()}
     yield tmp / "test.db", fresh, pack.build(con, fresh)[0]
     con.close()
 
@@ -68,13 +77,20 @@ def test_small_print_that_cannot_be_read_is_a_question_not_a_guess(scanner):
         ("Amber Falcon", "sure", 1), ("Cinder Path", "check", 2), ("Dusk Warden", "check", 2), ("Frost Lantern", "sure", 1)]
 
 
+def test_the_colour_of_the_strip_tells_the_pitch(scanner):
+    found = scanner.scan(scan_cards.photo([scan_cards.draw(7, [], pitch=c) for c in PITCHES.values()], 3))
+    assert [scanner.cat.describe(c.options[0].p)["number"] for c in found] == list(PITCHES)
+    assert [c.state for c in found] == ["sure"] * 3                 # although nothing is printed on them
+
+
 def test_nothing_on_an_empty_table(scanner):
     assert scanner.scan(scan_cards.photo([], 2)[:900]) == []
 
 
 @pytest.mark.parametrize("dense", [8, 4.5])
 def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense):
-    photo = scan_cards.photo([picture(k, "★") for k in PAGE], 3, dense=dense, seed=2)
+    cards = [picture(k, "★") for k in PAGE] + [scan_cards.draw(7, [n], pitch=c) for n, c in PITCHES.items()]
+    photo = scan_cards.photo(cards, 3, dense=dense, seed=2)
     browser = scan_cards.in_the_browser(photo, shelf[2], tmp_path)
     if browser is None:
         pytest.skip("Node.js is not installed")

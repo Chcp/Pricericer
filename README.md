@@ -115,6 +115,8 @@ phone's own camera app takes the pictures. A photo can hold one card or fifty, i
   every card) change what is shown, not what was scanned.
 - **Send to Pricer** opens the list in Card list. The cards stay on the page until you start a new batch, also when the
   browser is closed. **Settings > Save as a file** gives the same list as a CSV.
+- Once loaded, the page works without the PC, prices and all. Away from home keep it open on the phone, and send the list when
+  you are back. If the phone's browser drops the page, it can only be opened again on your Wi-Fi.
 - For good results lay the cards flat, fill the frame and keep glare off the bottom left corner. The small print there tells
   reprints and editions apart; when it cannot be read, Pricer asks. A foil can only be told from a sharp photo of a Magic card
   (the star in its small print), so set the finish per photo or per card.
@@ -125,9 +127,10 @@ The scan page has the same box.
 **A folder of photos.** `pricer scan photos --out scanned.csv` names every card on every photo in a folder. It needs two
 packages (`py -m pip install -e ".[scan]"`). A card it is unsure of keeps its likeliest printing and a note with the others.
 
-How it works: nothing is sent to anyone. Photos are read on the device that shows the page, by four small recognisers that
-come with Pricer (0.35 MB) and fingerprints of 75,900 card pictures (5 MB). The picture proposes which card it is and the
-printed number decides which printing. The page also gets the catalogue and the latest prices in one file (about 1.6 MB),
+How it works: nothing is sent to anyone. Photos are read on the device that shows the page, by five small recognisers that
+come with Pricer (0.4 MB) and fingerprints of 75,900 card pictures (5 MB). The picture proposes which card it is, the coloured
+strip at the top tells the red, yellow and blue version of a Flesh and Blood card apart, and the printed number decides which
+printing. The page also gets the catalogue and the latest prices in one file (about 1.6 MB),
 made again after a price update. When a new set is in the catalogue, the page fetches its small pictures from Scryfall or
 Legend Story Studios once and learns them by itself.
 

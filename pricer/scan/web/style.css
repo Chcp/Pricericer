@@ -83,7 +83,7 @@ header .choices { flex: 1; max-width: 24rem; margin-inline: auto; }
 .finder { position: relative; }
 .finder input { scroll-margin-top: 5rem; }
 .hits { position: absolute; z-index: 2; inset: calc(100% + 4px) 0 auto; max-height: 21rem; overflow: auto; border: 1px solid var(--edge); border-radius: 8px; background: var(--raised); box-shadow: 0 12px 30px #0009; }
-.hits button { display: flex; justify-content: space-between; align-items: center; gap: 1rem; width: 100%; border: 0; border-radius: 0; background: none; text-align: left; }
+.hits button { display: flex; justify-content: space-between; align-items: center; gap: 1rem; width: 100%; padding-block: .35rem; border: 0; border-radius: 0; background: none; text-align: left; }
 .hits button:hover, .hits button.on { background: var(--accent-dim); }
 .hits p { padding: .85rem; }
 small { font-size: .875rem; color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -125,6 +125,10 @@ details[open] > summary > .icon { transform: rotate(180deg); }
 .what { min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; text-align: left; line-height: 1.3; }
 .name { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .about { display: block; color: var(--soft); font-size: .9rem; }
+.pip { display: inline-block; width: .6em; height: .6em; margin-right: .4em; border-radius: 50%; }
+.pip.red { background: #EF5B63; }
+.pip.yellow { background: #F2C230; }
+.pip.blue { background: #4A9BEB; }
 .worth { text-align: right; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .worth strong { display: block; font-size: 1.15rem; font-weight: 650; }
 .worth small { display: block; }
@@ -151,7 +155,7 @@ details[open] > summary > .icon { transform: rotate(180deg); }
 .compare { display: flex; gap: 1rem; }
 figure img { width: 150px; height: 210px; border-radius: 8px; background: var(--raised); object-fit: cover; }
 figcaption { max-width: 150px; padding-top: .25rem; color: var(--soft); font-size: .875rem; }
-.printings { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .5rem; max-height: 30rem; overflow: auto; }
+.printings { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); grid-auto-rows: max-content; gap: .5rem; max-height: 30rem; overflow: auto; }
 .printings button { display: grid; gap: .3rem; justify-items: center; align-content: start; padding: .5rem; text-align: center; font-size: .9rem; }
 .printings button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-dim); }
 .printings .shop { width: 92px; height: 128px; border-radius: 5px; background: var(--raised); object-fit: cover; }

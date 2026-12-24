@@ -22,13 +22,15 @@ const drawn = new Map();                                                  // the
 const url = (row) => { if (!row.picture) return ""; if (!pictures.has(row.id)) pictures.set(row.id, URL.createObjectURL(row.picture)); return pictures.get(row.id); };
 /** Frees the pictures of cards and photos that are gone. If they come back they get a new address. */
 export const forget = (gone) => { for (const { id } of gone) { URL.revokeObjectURL(pictures.get(id)); pictures.delete(id); } };
-const small = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+const small = (s) => s.split(", ").map((w) => (/^(Japanese|Phyrexian)$/.test(w) ? w : w.charAt(0).toLowerCase() + w.slice(1))).join(", ");
+/** A dot in the colour of a Flesh and Blood card's pitch; the words beside it say the colour too. */
+const pip = (o) => (o.colour ? h(`i.pip.${o.colour}`) : null);
 const mark = (card) => MARKS[status(card, settings).mark];
 
 // ---- words ----
 
-/** "WTR043, first edition" or "Secret Lair Drop 97". */
-export const printingText = (o) => [o.game === "fab" ? o.number : `${o.setName} ${o.number}`, o.label && small(o.label)].filter(Boolean).join(", ");
+/** "WTR069, blue, unlimited" or "Secret Lair Drop 97". */
+export const printingText = (o) => [o.game === "fab" ? o.number : `${o.setName} ${o.number}`, o.colour, o.label && small(o.label)].filter(Boolean).join(", ");
 export const about = (card) => { const c = chosen(card); return `${printingText(c)}${c.finishes.length === 1 || /^(nonfoil|standard)$/.test(card.finish) ? "" : `, ${small(FINISH_NAMES[card.finish])}`}`; };
 export const setAnd = (o) => [o.setName, o.game === "fab" && o.edition !== "none" && o.label ? small(o.label) : ""].filter(Boolean).join(", ");
 export const titleOf = (photo, ...more) => (more.length ? "Single cards" : photo.name || `Photo ${batch.photos.indexOf(photo) + 1 || batch.photos.length + 1}`);
@@ -105,7 +107,7 @@ const finder = (label, hint, pick) => {
   let entry = { finish: "plain", qty: 1 };
   const draw = () => {
     out.hidden = !hits.length && box.value.trim().length < 2;
-    out.replaceChildren(...(hits.length ? hits.map((o, i) => h("button", { type: "button", className: i === at ? "on" : "", onclick: () => take(o) }, typeof o === "string" ? o : [h("span", {}, h("b", {}, o.name), ` ${printingText(o)}`), h("small", {}, priceRange(o))])) : [h("p.soft", {}, "No card like that. A set and number work best: WTR043, or MH3 123.")]));
+    out.replaceChildren(...(hits.length ? hits.map((o, i) => h("button", { type: "button", className: i === at ? "on" : "", onclick: () => take(o) }, typeof o === "string" ? o : [h("span", {}, pip(o), h("b", {}, o.name), ` ${printingText(o)}`), h("small", {}, priceRange(o))])) : [h("p.soft", {}, "No card like that. A set and number work best: WTR043, or MH3 123.")]));
   };
   const look = async () => {
     const mine = ++turn, text = box.value;
@@ -210,7 +212,7 @@ function row(card) {
   const turn = () => openCard(open ? null : card);
   if (c) li.append(
     h("button.face", { tabIndex: -1, "aria-hidden": "true", onclick: turn }, card.picture ? h("img", { src: url(card), alt: "", width: 60, height: 84 }) : h("span.blank"), icon(mark(card)[0])),
-    h("button.what", { "aria-expanded": String(open), onclick: turn }, h("span.unseen", {}, `${mark(card)[1]}: `), h("span.name", {}, c.name), h("span.about", {}, about(card)), settings.mode === "binder" && card.row ? h("span.about", {}, `Row ${card.row}, pocket ${card.column}`) : null),
+    h("button.what", { "aria-expanded": String(open), onclick: turn }, h("span.unseen", {}, `${mark(card)[1]}: `), h("span.name", {}, c.name), h("span.about", {}, pip(c), about(card)), settings.mode === "binder" && card.row ? h("span.about", {}, `Row ${card.row}, pocket ${card.column}`) : null),
     worth(card), chips(card));
   if (question && c && !(open && card.said?.state === "check")) li.append(questionFor(card, question));   // open, its printings carry the question
   if (open) li.append(editor(card));
@@ -241,13 +243,13 @@ function chips(card) {
 function questionFor(card, question) {
   const c = chosen(card), sureOf = card.said?.state !== "check", list = sureOf ? [c] : card.options.slice(0, FEW);
   if (!sureOf && !list.includes(c)) list.unshift(c);
-  return h("div.question", {}, h("p", {}, question), h("div.answers", {}, list.map((o) => h("button", { className: o === c ? "first" : "", onclick: () => choose(card, o) }, sureOf ? "It is right" : printingText(o), sureOf ? null : h("small", {}, priceRange(o)))),
+  return h("div.question", {}, h("p", {}, question), h("div.answers", {}, list.map((o) => h("button", { className: o === c ? "first" : "", onclick: () => choose(card, o) }, h("span", {}, ...(sureOf ? ["It is right"] : [pip(o), printingText(o)])), sureOf ? null : h("small", {}, priceRange(o)))),
     card.options.length > list.length || sureOf ? h("button.quiet", { onclick: () => openCard(card) }, sureOf ? "Change it" : "Others") : null));
 }
 
 /** Everything about one card: its picture beside the shop picture, all printings, and a box to say it is another card. */
 function editor(card) {
-  const c = chosen(card), list = h("div.printings", {}), fill = (options) => list.replaceChildren(...options.map((o) => h("button", { "aria-pressed": String(o === c), onclick: () => choose(card, o) }, shop(o), h("span", {}, h("b", {}, c ? printingText(o) : o.name), c ? null : ` ${printingText(o)}`), h("small", {}, priceRange(o)))));
+  const c = chosen(card), list = h("div.printings", {}), fill = (options) => list.replaceChildren(...options.map((o) => h("button", { "aria-pressed": String(o === c), onclick: () => choose(card, o) }, shop(o), h("span", {}, pip(o), h("b", {}, c ? printingText(o) : o.name), c ? null : ` ${printingText(o)}`), h("small", {}, priceRange(o)))));
   fill(card.options.slice(0, 12));
   return h("div.editor", {},
     h("div.compare", {}, card.picture ? h("figure", {}, h("img", { src: url(card), alt: "Your photo of the card" }), h("figcaption", {}, "Yours")) : null, c ? h("figure", {}, shop(c), h("figcaption", {}, printingText(c))) : null),
