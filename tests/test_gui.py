@@ -8,8 +8,11 @@ import pytest
 
 tk = pytest.importorskip("tkinter")
 
-from pricer import db, gui  # noqa: E402
+from tkinter import filedialog, messagebox, ttk  # noqa: E402
+
+from pricer import db, gui, util  # noqa: E402
 from pricer.catalog import fabcube  # noqa: E402
+from pricer.gui import app as gui_app, common, list_tab, queries, review_tab, theme as th, widgets  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -19,8 +22,8 @@ def app(tmp_path_factory):
     mp = pytest.MonkeyPatch()
     mp.setenv("PRICER_HOME", str(tmp / "home"))
     mp.setenv("PRICER_WORKSPACE", str(tmp / "ws"))
-    mp.setattr(gui.messagebox, "showinfo", lambda *a, **k: None)
-    mp.setattr(gui.messagebox, "showerror", lambda *a, **k: None)
+    mp.setattr(messagebox, "showinfo", lambda *a, **k: None)
+    mp.setattr(messagebox, "showerror", lambda *a, **k: None)
     try:
         a = gui.PricerApp()
     except tk.TclError as e:
@@ -34,29 +37,29 @@ def app(tmp_path_factory):
 
 
 def test_guess_name():
-    assert gui._guess_name("Glen Elendra Archmage (Borderless 115)") == "Glen Elendra Archmage"
-    assert gui._guess_name("Truce [Rainbow Foil] (ROS219)") == "Truce"
-    assert gui._guess_name("") == ""
+    assert review_tab.guess_name("Glen Elendra Archmage (Borderless 115)") == "Glen Elendra Archmage"
+    assert review_tab.guess_name("Truce [Rainbow Foil] (ROS219)") == "Truce"
+    assert review_tab.guess_name("") == ""
 
 
 def test_workspace_honours_env(tmp_path, monkeypatch):
     monkeypatch.setenv("PRICER_WORKSPACE", str(tmp_path / "w"))
-    ws = gui.workspace()
+    ws = common.workspace()
     assert ws == tmp_path / "w"
     assert (ws / "inputs").is_dir() and (ws / "reports").is_dir()
 
 
 def test_documents_dir_exists():
-    assert gui.documents_dir().name  # resolves to some folder on every platform
+    assert util.documents_dir().name  # resolves to some folder on every platform
 
 
 def test_sku_lookup_and_counts(con, fab_files):
     fabcube.load(con, *fab_files)
     con.commit()
-    rows = gui.sku_lookup(con, "truce", "fab")
+    rows = queries.sku_lookup(con, "truce", "fab")
     assert rows and all(r["name"] == "Truce" for r in rows)
-    assert gui.sku_lookup(con, "   ") == []
-    c = gui.db_counts(con)
+    assert queries.sku_lookup(con, "   ") == []
+    c = queries.db_counts(con)
     assert c["printings"] > 0 and c["listings"] == 0
 
 
@@ -73,14 +76,14 @@ def test_read_connection_does_not_need_write_lock(tmp_path):
 
 
 def test_app_search_empty_db(app):
-    app.search_var.set("jace")
-    app.do_search()
-    assert "No matches" in app.search_info.get()
+    app.search_tab.query.set("jace")
+    app.search_tab.run()
+    assert "No matches" in app.search_tab.info.get()
     assert app.nb.index("end") == 4
 
 
 def test_rematch_job_finishes(app):
-    app._job("rematch", {k: "" for k, *_ in gui.SOURCES})
+    app._job("rematch", {k: "" for k, *_ in common.SOURCES})
     kinds = []
     while True:
         try:
@@ -96,11 +99,11 @@ def test_scale_bar_and_zoom(app):
     app.set_ui_scale(1.5)
     assert app.scale == 1.5
     assert app.f["mono"].cget("size") > base
-    assert gui.load_settings()["scale"] == 1.5          # remembered for next launch
+    assert common.load_settings()["scale"] == 1.5          # remembered for next launch
     app.set_ui_scale(9)                                  # clamped to the maximum
-    assert app.scale == gui.th.MAX_SCALE
+    assert app.scale == th.MAX_SCALE
     app.toggle_scale_bar(True)
-    assert app.scale_bar.winfo_manager() == "pack" and gui.load_settings()["show_scale_bar"] is True
+    assert app.scale_bar.winfo_manager() == "pack" and common.load_settings()["show_scale_bar"] is True
     app.toggle_scale_bar(False)
     assert app.scale_bar.winfo_manager() == ""
     app.set_ui_scale(1.0)
@@ -127,7 +130,7 @@ def test_columns_can_be_resized_and_are_remembered(app):
     app.geometry("1280x800")
     app.nb.select(0)
     app.update()
-    t = app.search_tree
+    t = app.search_tab.tree
     if not t.winfo_viewable():
         pytest.skip("window not mapped")
     assert sum(t.column(c, "width") for c in t["columns"]) >= t.winfo_width() - 10  # fills the window at first
@@ -141,19 +144,19 @@ def test_columns_can_be_resized_and_are_remembered(app):
     app.geometry("1400x800")
     app.update()
     assert app.sizers["search"].widths() == widths                                  # kept when the window changes
-    assert gui.load_settings()["columns"]["search"] == widths                       # and for the next launch
+    assert common.load_settings()["columns"]["search"] == widths                       # and for the next launch
 
-    again = gui.ttk.Treeview(app, columns=t["columns"], show="headings")
-    assert gui.ColumnSizer(again, "search", gui.load_settings(), app.f, flex=("card",)).widths() == widths
+    again = ttk.Treeview(app, columns=t["columns"], show="headings")
+    assert widgets.ColumnSizer(again, "search", common.load_settings(), app.f, flex=("card",)).widths() == widths
     again.destroy()
 
     app.reset_columns()
-    assert "columns" not in gui.load_settings()
+    assert "columns" not in common.load_settings()
     assert app.sizers["search"].widths()["tags"] == app.sizers["search"].defaults["tags"]
 
 
 def test_double_click_fits_column_to_contents(app):
-    t = app.search_tree
+    t = app.search_tab.tree
     row = t.insert("", "end", values=("A very long card name that does not fit the default column width at all", "SLD"))
     app.sizers["search"].fit("card")
     assert t.column("card", "width") >= app.f["mono"].measure(t.set(row, "card"))
@@ -164,9 +167,9 @@ def test_double_click_fits_column_to_contents(app):
 
 
 def test_bad_saved_widths_are_ignored(app):
-    t = gui.ttk.Treeview(app, columns=("card", "set"), show="headings")
+    t = ttk.Treeview(app, columns=("card", "set"), show="headings")
     for bad in ([], {"search": 3}, {"search": {"gone": 90, "set": "wide"}}):
-        assert gui.ColumnSizer(t, "search", {"columns": bad}, app.f).custom == {}
+        assert widgets.ColumnSizer(t, "search", {"columns": bad}, app.f).custom == {}
     t.destroy()
 
 
@@ -176,14 +179,14 @@ def test_store_prices_reach_the_price_board(app, monkeypatch):
     row = {"sku_id": "x", "game": "mtg", "name": "Skullclamp", "set": "DST", "number": "140", "tags": "", "finish": "nonfoil",
            "multiverse": "", "sites": offers, "conditions": {"ronin": "NM", "area52": "NM", "guf": "ANY"},
            "site_names": {"ronin": "Ronin Games", "area52": "Area 52", "guf": "Guf"}, "anchors": set()}
-    monkeypatch.setattr("pricer.search.search", lambda *a, **k: [row])
-    app.search_var.set("skullclamp")
-    app.do_search()
-    t = app.search_tree
+    monkeypatch.setattr("pricer.gui.search_tab.search", lambda *a, **k: [row])
+    app.search_tab.query.set("skullclamp")
+    app.search_tab.run()
+    t = app.search_tab.tree
     assert [(t.set(i, "site"), t.set(i, "sell")) for i in t.get_children()] == \
         [("GUF", "5.00  ungraded"), ("AREA 52", "6.00  LOWEST"), ("RONIN GAMES", "8.00")]
     assert "low" in t.item(t.get_children()[1], "tags")
-    assert app.stores_info.get() == "Not collected yet"
+    assert app.update_tab.stores_info.get() == "Not collected yet"
 
 
 def test_unattended_update_writes_a_log(tmp_path, monkeypatch):
@@ -208,37 +211,37 @@ def test_card_list_screen(app, tmp_path, monkeypatch, fab_files):
     con = db.connect(app.db_path)
     fabcube.load(con, *fab_files)
     con.close()
-    app.price_card_list()
-    assert "Paste a list" in app.list_info.get()
-    app.list_text.insert("1.0", "3x Truce (blue) (ROS219)\n1x Not A Card (red)")
-    app.price_card_list()
-    _pump(app, lambda: app.priced)
-    t = app.list_tree
+    app.list_tab.price()
+    assert "Paste a list" in app.list_tab.info.get()
+    app.list_tab.text.insert("1.0", "3x Truce (blue) (ROS219)\n1x Not A Card (red)")
+    app.list_tab.price()
+    _pump(app, lambda: app.list_tab.priced)
+    t = app.list_tab.tree
     rows = [(t.set(i, "qty"), t.set(i, "card"), t.set(i, "num"), t.set(i, "note")) for i in t.get_children()]
     assert rows == [("3", "Truce", "ROS219", ""), ("1", "1x Not A Card (red)", "", "not recognised")]
-    assert "read as a FaB deck list" in app.list_summary.get("1.0", "end")
-    app.copy_card_list()
+    assert "read as a FaB deck list" in app.list_tab.summary.get("1.0", "end")
+    app.list_tab.copy()
     assert app.clipboard_get().startswith("Qty\tGame\tName")
     out = tmp_path / "priced.csv"
-    monkeypatch.setattr(gui.filedialog, "asksaveasfilename", lambda **k: str(out))
-    app.save_card_list()
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **k: str(out))
+    app.list_tab.save()
     assert "Truce" in out.read_text(encoding="utf-8-sig")
-    app.open_sale_post()
-    w = next(w for w in app.winfo_children() if isinstance(w, gui.SalePostWindow))
+    app.list_tab.sale_post()
+    w = next(w for w in app.winfo_children() if isinstance(w, list_tab.SalePostWindow))
     w.t.insert("1.0", "Pick up in Perth\n")
     w.copy()
     assert app.clipboard_get().startswith("Pick up in Perth\nFOR SALE: 3 cards") and "Truce (blue)" in app.clipboard_get()
     post = tmp_path / "post.txt"
-    monkeypatch.setattr(gui.filedialog, "asksaveasfilename", lambda **k: str(post))
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **k: str(post))
     w.save()
     assert post.read_text(encoding="utf-8").startswith("Pick up in Perth")
     w.destroy()
     monkeypatch.setattr("pricer.cardlist.price_list", lambda *a: 1 / 0)
-    app.price_card_list()
-    _pump(app, lambda: "not priced" in app.list_info.get())
-    assert str(app.list_button["state"]) == "normal"
-    app.clear_card_list()
-    assert app.priced == [] and "MOXFIELD" in app.list_summary.get("1.0", "end")
+    app.list_tab.price()
+    _pump(app, lambda: "not priced" in app.list_tab.info.get())
+    assert str(app.list_tab.button["state"]) == "normal"
+    app.list_tab.clear()
+    assert app.list_tab.priced == [] and "MOXFIELD" in app.list_tab.summary.get("1.0", "end")
 
 
 @pytest.mark.parametrize("screen, dpi, need, size", [
@@ -248,7 +251,7 @@ def test_card_list_screen(app, tmp_path, monkeypatch, fab_files):
     ((1366, 768), 1.25, 1100, (1346, 658)),        # a small screen: as much as there is, clear of the taskbar
 ])
 def test_opening_size(screen, dpi, need, size):
-    w, h, x, y = gui.opening_place(*screen, dpi, need)
+    w, h, x, y = gui_app.opening_place(*screen, dpi, need)
     assert (w, h) == size
     assert 0 <= x and x + w <= screen[0] and 0 <= y and y + h <= screen[1]
 
@@ -258,12 +261,12 @@ def test_sizes_follow_the_display_scaling(app):
     was = float(app.tk.call("tk", "scaling"))
     try:
         app.tk.call("tk", "scaling", 1.5 * 96 / 72)
-        assert gui.th.display_scale(app) == pytest.approx(1.5, abs=0.02)
-        gui.th.set_scale(app, app.f, 1.0)
-        assert int(gui.ttk.Style(app).lookup("Treeview", "rowheight")) == 39
+        assert th.display_scale(app) == pytest.approx(1.5, abs=0.02)
+        th.set_scale(app, app.f, 1.0)
+        assert int(ttk.Style(app).lookup("Treeview", "rowheight")) == 39
     finally:
         app.tk.call("tk", "scaling", was)
-        gui.th.set_scale(app, app.f, 1.0)
+        th.set_scale(app, app.f, 1.0)
 
 
 def test_nothing_important_is_cut_off_in_a_narrow_window(app):
@@ -277,9 +280,9 @@ def test_nothing_important_is_cut_off_in_a_narrow_window(app):
     app.update()
     assert clock.winfo_rootx() + clock.winfo_reqwidth() <= app.winfo_rootx() + app.winfo_width()
     app.nb.select(0)
-    app.search_info.set("A long hint. " * 40)
+    app.search_tab.info.set("A long hint. " * 40)
     app.update()
-    hint = next(w for w in app.search_tree.master.master.winfo_children() if isinstance(w, gui.ttk.Label))
+    hint = next(w for w in app.search_tab.tree.master.master.winfo_children() if isinstance(w, ttk.Label))
     assert hint.winfo_reqwidth() <= app.winfo_width() and hint.winfo_height() > app.f["ui"].metrics("linespace") * 1.8
     app.refresh_status()
     app.geometry("1280x800")
@@ -290,7 +293,7 @@ def test_a_wide_saved_column_does_not_hide_the_prices(app):
     app.geometry("1280x800")
     app.nb.select(1)
     app.update()
-    t, sizer = app.list_tree, app.sizers["list"]
+    t, sizer = app.list_tab.tree, app.sizers["list"]
     if not t.winfo_viewable():
         pytest.skip("window not mapped")
     sizer.fill()
@@ -307,7 +310,7 @@ def test_a_wide_saved_column_does_not_hide_the_prices(app):
         assert sum(sizer.widths().values()) <= max(t.winfo_width(), sum(sizer.defaults.values()))
         assert all(w >= sizer.defaults[c] for c, w in sizer.widths().items())
         _drag(app, t, "qty", 20)                                                # another column is dragged
-        kept = gui.load_settings()["columns"]["list"]
+        kept = common.load_settings()["columns"]["list"]
         assert kept["card"] == 900 and abs(kept["qty"] - saved["qty"] - 20) <= 6    # the user's own width is not lost
     finally:
         app.reset_columns()
@@ -319,7 +322,7 @@ def test_a_release_without_a_press_saves_no_widths(app):
     app.geometry("1280x800")
     app.nb.select(0)
     app.update()
-    t = app.search_tree
+    t = app.search_tab.tree
     if not t.winfo_viewable():
         pytest.skip("window not mapped")
     app.reset_columns()
@@ -327,17 +330,17 @@ def test_a_release_without_a_press_saves_no_widths(app):
     app.update()
     t.event_generate("<ButtonRelease-1>", x=300, y=200)
     app.update()
-    assert "columns" not in gui.load_settings()
+    assert "columns" not in common.load_settings()
     app.geometry("1280x800")
     app.update()
 
 
 def test_untouched_columns_saved_by_an_older_version_get_the_new_default(app):
-    t = gui.ttk.Treeview(app, columns=("card", "set", "num"), show="headings")
+    t = ttk.Treeview(app, columns=("card", "set", "num"), show="headings")
     for c, w in (("card", 460), ("set", 110), ("num", 120)):    # the defaults on a 200% display
         t.column(c, width=w)
     saved = {"columns": {"search": {"card": 1451, "set": 55, "num": 90}}}
-    sizer = gui.ColumnSizer(t, "search", saved, app.f, flex=("card",), unscaled={"card": 230, "set": 55, "num": 60})
+    sizer = widgets.ColumnSizer(t, "search", saved, app.f, flex=("card",), unscaled={"card": 230, "set": 55, "num": 60})
     assert sizer.widths() == {"card": 1451, "set": 110, "num": 90}
     t.destroy()
 
@@ -356,14 +359,14 @@ def test_price_board_shows_the_us_market_in_both_currencies(app, fab_files):
     con.execute("INSERT OR REPLACE INTO fx_rate VALUES ('2026-12-24', 'USD', 1.5, 'test')")
     con.commit()
     con.close()
-    app.search_var.set("truce")
-    app.do_search()
-    t = app.search_tree
+    app.search_tab.query.set("truce")
+    app.search_tab.run()
+    t = app.search_tab.tree
     rows = {t.set(i, "site"): (t.set(i, "sell"), t.item(i, "tags")) for i in t.get_children()}
     assert rows["GUF"][0].startswith("90.00")
     assert rows["TCGPLAYER (US MARKET)"][0] == "A$53.51 (US$35.67)" and "market" in rows["TCGPLAYER (US MARKET)"][1]
-    assert "US$1 = A$1.5000 (2026-12-24)" in app.search_info.get()
-    gui._sort_tree(t, "sell")
+    assert "US$1 = A$1.5000 (2026-12-24)" in app.search_tab.info.get()
+    widgets.sort_tree(t, "sell")
     assert [t.set(i, "site") for i in t.get_children()][:2] == ["TCGPLAYER (US MARKET)", "GUF"]    # 53.51 sorts below 90
 
 
@@ -385,7 +388,7 @@ def test_double_click_fits_a_column_on_the_review_screen(app):
     app.geometry("1280x800")
     app.nb.select(3)
     app.update()
-    t = app.review_tree
+    t = app.review_tab.tree
     if not t.winfo_viewable():
         pytest.skip("window not mapped")
     app.reset_columns()
@@ -398,10 +401,10 @@ def test_double_click_fits_a_column_on_the_review_screen(app):
 
 
 def test_percentages_sort_as_numbers(app):
-    t = gui.ttk.Treeview(app, columns=("share",), show="headings")
+    t = ttk.Treeview(app, columns=("share",), show="headings")
     for v in ("45%", "", "100%", "9%"):
         t.insert("", "end", values=(v,))
-    gui._sort_tree(t, "share")
+    widgets.sort_tree(t, "share")
     assert [t.set(i, "share") for i in t.get_children()] == ["9%", "45%", "100%", ""]
     t.destroy()
 
