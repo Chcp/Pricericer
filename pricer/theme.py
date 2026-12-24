@@ -169,6 +169,7 @@ def style_tree(t: ttk.Treeview) -> None:
     t.tag_configure("cont", foreground=MUTED)
     t.tag_configure("best", foreground=UP)
     t.tag_configure("low", foreground=ACCENT)
+    t.tag_configure("market", foreground=WARN)
     t.tag_configure("ask", foreground=DOWN)
     t.tag_configure("warn", foreground=WARN)
 

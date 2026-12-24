@@ -13,7 +13,7 @@ CONDITION_LABEL = {"ANY": "ungraded"}
 
 def empty_offers() -> dict:
     """The per-site parts of a result, before apply_offers fills them."""
-    return {"sites": {}, "conditions": {}, "site_names": {}, "urls": {}, "seen": {}}
+    return {"sites": {}, "conditions": {}, "site_names": {}, "urls": {}, "seen": {}, "anchors": set()}
 
 
 def search(con: sqlite3.Connection, query: str, game: str | None = None, limit: int = 30) -> list[dict]:
@@ -21,6 +21,7 @@ def search(con: sqlite3.Connection, query: str, game: str | None = None, limit: 
 
     Sale prices are for copies in stock: near mint where the store has one, otherwise its best condition, which
     d["conditions"][site_id] names (NM, LP, MP, HP, DMG, or ANY when the store does not grade).
+    d["anchors"] has the sites that are overseas market references, not stores to buy from.
     """
     q = norm_name(query)
     terms = q.split()
@@ -68,7 +69,7 @@ def offer_rows(con: sqlite3.Connection, sku_ids: list[str]) -> dict[str, list[sq
     for i in range(0, len(sku_ids), 500):  # SQLite limits the number of parameters
         part = sku_ids[i:i + 500]
         for r in con.execute(
-            f"""SELECT m.sku_id, l.site_id, s.name AS site_name, l.site_key, l.url, o.side, o.condition, o.price, o.qty,
+            f"""SELECT m.sku_id, l.site_id, s.name AS site_name, s.is_market_anchor, l.site_key, l.url, o.side, o.condition, o.price, o.qty,
                        o.currency, o.last_seen
                 FROM listing_match m JOIN listing l ON l.listing_id = m.listing_id JOIN site s ON s.site_id = l.site_id
                 JOIN observation o ON o.listing_id = l.listing_id
@@ -100,6 +101,8 @@ def apply_offers(d: dict, rows: list[sqlite3.Row]) -> None:
             d["urls"][site] = r["url"]
         sides = d["sites"].setdefault(site, {})
         d["site_names"][site] = r["site_name"]
+        if r["is_market_anchor"]:
+            d["anchors"].add(site)
         d["seen"][site] = max(d["seen"].get(site, ""), r["last_seen"])
         if r["side"] == "sell" or r["side"] not in sides or _better_bid(offer, sides[r["side"]]):
             sides[r["side"]] = offer
@@ -113,19 +116,38 @@ def _better_bid(new: tuple, old: tuple) -> bool:
 def lowest_ask_sites(d: dict) -> list[str]:
     """Sites with the lowest near mint sale price in AUD, when at least two sites can be compared."""
     asks = {site: s["sell"][0] for site, s in d["sites"].items()
-            if "sell" in s and s["sell"][2] == "AUD" and d["conditions"].get(site) == "NM"}
+            if "sell" in s and s["sell"][2] == "AUD" and site not in d["anchors"] and d["conditions"].get(site) == "NM"}
     return [site for site, price in asks.items() if price == min(asks.values())] if len(asks) > 1 else []
 
 
 def ordered_sites(d: dict) -> list[str]:
-    """Sites with a card for sale, cheapest first, then sites that only buy, highest cash bid first."""
+    """Sites with a card for sale, cheapest first, then sites that only buy, highest cash bid first, then references."""
     def key(site):
         s = d["sites"][site]
+        if site in d["anchors"]:
+            return (2, 0, site)
         if "sell" in s:
             return (0, s["sell"][0], site)
         bid = s.get("buy_cash")
         return (1, -bid[0] if bid and is_live_bid(bid) else 0, site)
     return sorted(d["sites"], key=key)
+
+
+def site_label(d: dict, site: str) -> str:
+    return d["site_names"][site] + (" (US market)" if site in d["anchors"] else "")
+
+
+def in_aud(offer: tuple, rates: dict[str, float]) -> str:
+    """'A$54.31 (US$35.67)' for a price in USD; 'US$35.67' while there is no exchange rate."""
+    price, _qty, currency = offer
+    sign = {"USD": "US$", "NZD": "NZ$"}.get(currency, f"{currency} ")
+    native = f"{sign}{price:,.2f}"
+    return f"A${price * rates[currency]:,.2f} ({native})" if currency in rates else native
+
+
+def aud_rates(con: sqlite3.Connection) -> dict[str, float]:
+    """The newest rate of every currency that has one."""
+    return {r[0]: r[1] for r in con.execute("SELECT currency, aud_rate FROM fx_rate ORDER BY date")}
 
 
 def condition_label(d: dict, site: str) -> str:
@@ -146,7 +168,7 @@ def best_bid_sites(d: dict) -> list[str]:
     return [site for site, price in bids.items() if price == max(bids.values())]
 
 
-def format_results(results: list[dict]) -> str:
+def format_results(results: list[dict], rates: dict[str, float] | None = None) -> str:
     if not results:
         return "No matches."
     lines = []
@@ -162,9 +184,11 @@ def format_results(results: list[dict]) -> str:
                     price, qty, cur = sides[side]
                     q = "" if qty is None else (f" (stock {qty})" if side == "sell" else f" (buys {qty})" if qty else " (not buying)")
                     shown = "-" if price is None else f"{cur} {price:.2f}"
+                    if cur != "AUD" and price is not None:
+                        shown = in_aud(sides[side], rates or {})
                     if side == "sell":
                         q = (f" {condition_label(d, site)}" if condition_label(d, site) else "") + q
                         q += " (lowest)" if site in low else ""
                     parts.append(f"{side.replace('_', ' ')} {shown}{q}")
-            lines.append(f"    {d['site_names'][site]:<24} " + " | ".join(parts))
+            lines.append(f"    {site_label(d, site):<24} " + " | ".join(parts))
     return "\n".join(lines)

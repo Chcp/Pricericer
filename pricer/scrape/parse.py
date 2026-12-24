@@ -52,7 +52,7 @@ def condition(text: str) -> str | None:
     return None
 
 
-def _foreign(text: str) -> bool:
+def foreign(text: str) -> bool:
     t = text.lower().replace("-", " ")
     return any(re.search(rf"\b{w}\b", t) for w in _LANGUAGES)
 
@@ -217,7 +217,7 @@ def parse_mtg(store: Store, p: dict) -> list[RawListing]:
     for v in p.get("variants") or []:
         price = parse_money(v.get("price"))
         vt = v.get("title") or ""
-        if not v.get("available") or not price or price <= 0 or _foreign(vt):
+        if not v.get("available") or not price or price <= 0 or foreign(vt):
             continue
         sku = (v.get("sku") or "").strip()
         code, number, sku_finish, lang = _mtg_sku(sku)
@@ -253,9 +253,9 @@ def parse_mtg(store: Store, p: dict) -> list[RawListing]:
 def _foreign_title(title: str) -> bool:
     """'... - Near Mint, Italian' or '(Japanese)'. 'Japanese' beside another word is an art style, not a language."""
     m = re.search(r"(?:near mint|played|foil),\s*(\w+)\s*$", title, re.I)
-    if m and _foreign(m.group(1)):
+    if m and foreign(m.group(1)):
         return True
-    return any(_foreign(g) and len(g.split()) == 1 and not re.match(r"japanese$", g, re.I)
+    return any(foreign(g) and len(g.split()) == 1 and not re.match(r"japanese$", g, re.I)
                for g in re.findall(r"\(([^()]*)\)", title))
 
 
@@ -311,7 +311,7 @@ def parse_fab(store: Store, p: dict) -> list[RawListing]:
     for v in p.get("variants") or []:
         price = parse_money(v.get("price"))
         vt = v.get("title") or ""
-        if not v.get("available") or not price or price <= 0 or _foreign(vt):
+        if not v.get("available") or not price or price <= 0 or foreign(vt):
             continue
         sku = (v.get("sku") or "").upper()
         if re.match(r"FAB-(?!EN)[A-Z]{2}-", sku) or re.search(rf"{number}\S*-(?:JA|DE|FR|IT|ES)-", sku):
