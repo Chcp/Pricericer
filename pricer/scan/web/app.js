@@ -7,7 +7,7 @@ import { drop, dropAll, keep, kept, saveSettings, settings } from "./store.js";
 import * as view from "./view.js";
 
 const SHOWN = 1600;                                                       // pixels of the copy of a photo that stays on the page
-const STAR = 3;                                                           // how surely the foil star must be read to set the finish by itself
+const STAR = 1;                                                           // how surely the foil star must be read to set the finish by itself
 
 export const batch = { photos: [], cards: [], info: null };
 

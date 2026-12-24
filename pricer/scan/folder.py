@@ -18,7 +18,7 @@ from pricer.util import data_dir
 
 PHOTOS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 PLAIN = ("nonfoil", "standard")
-STAR = 3                                                       # how surely the foil star must be read to call a card foil
+STAR = 1                                                       # how surely the foil star must be read to call a card foil
 OTHERS = 3                                                     # printings to name in a note
 
 
