@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 
 from pricer.match.catalogue import Catalogue
-from pricer.match.fab import FabMatcher
+from pricer.match.fab import STRONG, FabMatcher, parse_text
 from pricer.match.mtg import MtgMatcher
 from pricer.match.result import MatchResult
 from pricer.util import now_iso
@@ -92,9 +92,38 @@ def match_listings(con: sqlite3.Connection, site_id: str | None = None, game: st
              ts, MATCHER_VERSION),
         )
         counts[res.status] += 1
+    doubled = _one_market_price_each(con)
+    counts["matched"] -= doubled
+    counts["review"] += doubled
     counts["inventory"] = match_inventory(con, cats)
     con.commit()
     return counts
+
+
+def _one_market_price_each(con: sqlite3.Connection) -> int:
+    """Two TCGplayer products cannot be one printing: keep the best match and send the others to review.
+
+    Without this a cheap version hides a dear one, or the other way round. A person's choice comes first, then the
+    product id, then the title that names the same art as the printing, then the plainer title.
+    """
+    rows = con.execute(
+        """SELECT m.listing_id, m.sku_id, m.method, m.confidence, m.reviewed, l.raw_title, p.variant_tags
+           FROM listing l JOIN listing_match m ON m.listing_id = l.listing_id AND +m.status = 'matched'
+           JOIN sku k ON k.sku_id = m.sku_id JOIN printing p ON p.printing_id = k.printing_id
+           WHERE l.site_id = 'tcgplayer'""").fetchall()
+    by_sku: dict[str, list[sqlite3.Row]] = {}
+    for r in rows:
+        by_sku.setdefault(r["sku_id"], []).append(r)
+    losers = []
+    for same in by_sku.values():
+        def rank(r):
+            other_art = (parse_text(r["raw_title"])["tags"] ^ set(r["variant_tags"].split())) & STRONG
+            return (not r["reviewed"], r["method"] != "tcgplayer_id", len(other_art), "//" in r["raw_title"],
+                    -r["confidence"], len(r["raw_title"]), r["listing_id"])
+        first, *rest = sorted(same, key=rank)
+        losers += [(f"{first['raw_title']} fits this printing better", r["listing_id"]) for r in rest if not r["reviewed"]]
+    con.executemany("UPDATE listing_match SET status = 'review', confidence = 0.5, reason = ? WHERE listing_id = ?", losers)
+    return len(losers)
 
 
 def match_inventory(con: sqlite3.Connection, cats: dict | None = None) -> int:

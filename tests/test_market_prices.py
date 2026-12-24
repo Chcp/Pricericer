@@ -203,3 +203,29 @@ def test_update_stores_includes_the_market_prices(tmp_path, fab_files, monkeypat
     cli.cmd_update_stores(_args(path, store=["guf"]))
     cli.cmd_update_stores(_args(path, max_pages=1))              # a quick test
     assert "US market" not in capsys.readouterr().out
+
+
+def test_one_market_price_for_each_printing(cards):
+    """Seen live on 24 Dec 2026: a US$17.45 promo and a US$0.24 card on one printing, and a two-card token beside its half."""
+    more = files()
+    more["/tcgplayer/62/1/products"]["results"].append(product(110, "Spinal Crush (Red) - FAB442", "WTR044"))
+    more["/tcgplayer/62/1/prices"]["results"].append(price(110, 1.0, "Unlimited Edition Normal"))
+    more["/tcgplayer/62/2/products"]["results"] += [product(210, "Truce // Marked", "ROS219"), product(211, "Truce (Blue) - Pack", "ROS219")]
+    more["/tcgplayer/62/2/prices"]["results"] += [price(210, 2.0), price(211, 70.0, "Rainbow Foil")]
+    read(cards, more)
+    assert usd(cards, "spinal crush")["fab:p1b"][0] == 20.0       # the product id wins over the card number
+    assert usd(cards, "truce") == {"fab:p3a": (35.67, None, "USD"), "fab:p3b": (41.0, None, "USD"), "fab:p3c": (60.0, None, "USD")}
+    asked = {r[0]: r[1] for r in cards.execute("SELECT l.raw_title, m.reason FROM listing l JOIN listing_match m USING (listing_id) "
+                                               "WHERE m.status = 'review'")}
+    assert asked["Spinal Crush (Red) - FAB442"] == "Spinal Crush (Red) fits this printing better"
+    match_listings(cards, game="fab")                             # a full re-match ends the same way
+    assert usd(cards, "spinal crush")["fab:p1b"][0] == 20.0
+
+
+def test_a_persons_choice_of_market_price_stays(cards):
+    read(cards)
+    from pricer.match.engine import apply_review
+    other = cards.execute("SELECT listing_id FROM listing WHERE raw_finish = '1st Edition Normal'").fetchone()[0]
+    apply_review(cards, other, "fab:p1b")
+    match_listings(cards, game="fab")
+    assert usd(cards, "spinal crush")["fab:p1b"][0] == 40.0

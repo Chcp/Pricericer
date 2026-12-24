@@ -205,8 +205,8 @@ def cmd_update_stores(args) -> int:
         r = {k: r[k] + more[k] for k in ("matched", "review", "unmatched")}
     ok = [x for x in results if x.listings]
     offers = sum(x.listings for x in results)
-    print(f"\n{offers:,} cards in stock at {len({x.store.site_id for x in ok})} stores. "
-          f"{r['matched']:,} newly matched to a printing, {r['review']:,} to review, {r['unmatched']:,} unmatched.")
+    stock = f"{offers:,} cards in stock at {len({x.store.site_id for x in ok})} stores. " if results else ""
+    print(f"\n{stock}{r['matched']:,} newly matched to a printing, {r['review']:,} to review, {r['unmatched']:,} unmatched.")
     failed = sorted({x.store.name for x in results if not x.listings and x.problems})
     if failed:
         print(f"Not read this time (their last known prices are kept): {', '.join(failed)}")

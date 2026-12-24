@@ -119,6 +119,8 @@ board as `A$54.31 (US$35.67)`, on a line of their own called `TCGPLAYER (US MARK
   store: it is never marked `LOWEST`, and card lists leave it out.
 - Prices are stored in USD and converted when shown, at the newest rate. The line above the table says which rate and date.
 - A card with too few sales has no market price, and none is shown.
+- Each printing shows one US price. When two TCGplayer products land on one printing, the better match is kept and the other goes
+  to Review matches.
 - `pricer update-stores --store tcgplayer` reads only these, in a minute or two. TCGCSV changes once a day and asks not to be read
   more often, so a second read on one day does nothing.
 
