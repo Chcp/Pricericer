@@ -12,6 +12,7 @@ import contextlib
 import datetime as dt
 import io
 import json
+import math
 import os
 import queue
 import sqlite3
@@ -152,18 +153,29 @@ class _QueueWriter(io.TextIOBase):
 
 # --------------------------------------------------------------------------- the window
 
+def opening_place(screen_w: int, screen_h: int, scale: float, need: int) -> tuple[int, int, int, int]:
+    """Width, height, left and top of the window when Pricer opens, in real pixels.
+
+    1280 x 800 is for a display at 100%: at 200% the text is twice as big, so the window has to be too. It is
+    never narrower than ``need`` (the header), and never larger than the screen less its frame and the taskbar.
+    """
+    room_w, room_h = screen_w - round(16 * scale), screen_h - round(88 * scale)
+    w = min(room_w, max(need, round(1280 * scale)))
+    h = min(room_h, round(800 * scale))
+    return w, h, (room_w - w) // 2, (room_h - h) // 2
+
+
 class PricerApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(f"{APP_TITLE}  |  Market Terminal")
-        self.geometry("1280x800")
-        self.minsize(1000, 620)
         self.ws = workspace()
         self.db_path = db.default_db_path()
         db.connect(self.db_path).close()  # create/upgrade the schema once; later GUI reads use init=False
         self.q: queue.Queue = queue.Queue()
         self.busy = False
         self.f = th.apply(self)
+        self.dpi = th.display_scale(self)
         self.settings = load_settings()
         self.sizers: dict[str, ColumnSizer] = {}
         self.scale = th.set_scale(self, self.f, float(self.settings.get("scale", 1.0)))
@@ -183,12 +195,24 @@ class PricerApp(tk.Tk):
 
         self.status.set(f"DB  {self.db_path}     WORKSPACE  {self.ws}     v{VERSION}")
         self.refresh_status()
+        self._place_window()
         th.dark_title_bar(self)
         if self.settings.get("show_scale_bar"):
             self.toggle_scale_bar(True)
         self._upgrade_notice()
         self.after(100, self._drain_queue)
         self._tick()
+
+    def px(self, n: int) -> int:
+        """A size given for a display at 100%, in this display's pixels."""
+        return round(n * self.dpi)
+
+    def _place_window(self) -> None:
+        self.update_idletasks()  # the header's own width is known only now
+        w, h, x, y = opening_place(self.winfo_screenwidth(), self.winfo_screenheight(), self.dpi,
+                                   self.header.winfo_reqwidth())
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self.minsize(min(w, self.px(1000)), min(h, self.px(620)))
 
     def _upgrade_notice(self) -> None:
         """After an upgrade from 0.1: say what one Full refresh will put right."""
@@ -287,12 +311,21 @@ class PricerApp(tk.Tk):
 
     # ----------------------------------------------------------------- header: wordmark, KPIs, state, clock
     def _build_header(self) -> None:
-        bar = ttk.Frame(self, style="Bar.TFrame", padding=(18, 12))
+        bar = self.header = ttk.Frame(self, style="Bar.TFrame", padding=(18, 12))
         bar.pack(fill="x")
         brand = ttk.Frame(bar, style="Bar.TFrame")
         brand.pack(side="left", padx=(0, 28))
         ttk.Label(brand, text="PRICER", style="Wordmark.TLabel").pack(anchor="w")
         ttk.Label(brand, text="AU CARD MARKET TERMINAL", style="Sub.TLabel").pack(anchor="w")
+
+        # Packed before the figures, so a narrow window cuts off a figure and not the clock.
+        right = ttk.Frame(bar, style="Bar.TFrame")
+        right.pack(side="right")
+        self.clock = tk.StringVar()
+        ttk.Label(right, textvariable=self.clock, style="Clock.TLabel").pack(anchor="e")
+        self.state_var = tk.StringVar(value="\u25cf  READY")
+        self.state_lab = ttk.Label(right, textvariable=self.state_var, style="Live.TLabel")
+        self.state_lab.pack(anchor="e", pady=(4, 0))
 
         self.kpi: dict[str, tuple[tk.StringVar, ttk.Label]] = {}
         for key, label in (("printings", "CATALOGUE"), ("listings", "STORE LISTINGS"),
@@ -306,13 +339,6 @@ class PricerApp(tk.Tk):
             lab.pack(anchor="w")
             self.kpi[key] = (v, lab)
 
-        right = ttk.Frame(bar, style="Bar.TFrame")
-        right.pack(side="right")
-        self.clock = tk.StringVar()
-        ttk.Label(right, textvariable=self.clock, style="Clock.TLabel").pack(anchor="e")
-        self.state_var = tk.StringVar(value="\u25cf  READY")
-        self.state_lab = ttk.Label(right, textvariable=self.state_var, style="Live.TLabel")
-        self.state_lab.pack(anchor="e", pady=(4, 0))
         # Thin activity line under the header: an empty hairline when idle, a moving accent while updating.
         self.progress = ttk.Progressbar(self, mode="determinate", value=0, style="Horizontal.TProgressbar")
         self.progress.pack(fill="x")
@@ -578,7 +604,7 @@ class PricerApp(tk.Tk):
 
         self.search_info = tk.StringVar(value="Type a card name or Multiverse ID and press Enter. "
                                             "Cyan = lowest near mint price, green = best cash bid still open.")
-        ttk.Label(f, textvariable=self.search_info, style="Muted.TLabel").pack(anchor="w", pady=(10, 0))
+        _wrapping(ttk.Label(f, textvariable=self.search_info, style="Muted.TLabel")).pack(fill="x", pady=(10, 0))
 
         cols = ("card", "set", "num", "finish", "tags", "mv", "site", "sell", "buy_cash", "buy_credit")
         heads = ("CARD", "SET", "#", "FINISH", "VARIANT", "MULTIVERSE", "STORE", "ASK  (SELL)", "BID  (CASH)", "BID  (CREDIT)")
@@ -678,7 +704,8 @@ class PricerApp(tk.Tk):
         for b in self.list_outputs:
             b.pack(side="right", padx=(8, 0))
         self.list_info = tk.StringVar(value="Every price is per card, in AUD.")
-        ttk.Label(f, textvariable=self.list_info, style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        _wrapping(ttk.Label(f, textvariable=self.list_info, style="Muted.TLabel")).grid(row=2, column=0, sticky="ew",
+                                                                                       pady=(8, 0))
         table = ttk.Frame(f)
         table.grid(row=3, column=0, sticky="nsew")
 
@@ -929,10 +956,11 @@ class PricerApp(tk.Tk):
         for c, h, w in zip(cols, heads, widths):
             anchor = "e" if c in numeric else "w"
             t.heading(c, text=h, anchor=anchor, command=lambda c=c, t=t: _sort_tree(t, c))
-            t.column(c, width=w, minwidth=ColumnSizer.MIN, anchor=anchor, stretch=False)
+            t.column(c, width=self.px(w), minwidth=ColumnSizer.MIN, anchor=anchor, stretch=False)
         th.style_tree(t)
         self.sizers[name] = ColumnSizer(t, name, self.settings, self.f,
-                                        flex=("card", "title", "suggestion", "reason", "note"))
+                                        flex=("card", "title", "suggestion", "reason", "note"),
+                                        unscaled=dict(zip(cols, widths)))
         ys = ttk.Scrollbar(box, orient="vertical", command=t.yview)
         xs = ttk.Scrollbar(box, orient="horizontal", command=t.xview)
         t.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
@@ -944,23 +972,33 @@ class PricerApp(tk.Tk):
         return t
 
 
+def _wrapping(label: ttk.Label) -> ttk.Label:
+    """A label that goes on to a second line instead of running out of the window."""
+    label.bind("<Configure>", lambda e: label.configure(wraplength=max(e.width, 100)))
+    return label
+
+
 class ColumnSizer:
     """Column widths the user can drag, or double-click to fit, and that are remembered between launches.
 
     Tk's own stretch columns re-fill the table as soon as a drag ends, which puts a dragged column straight
     back. So no column uses stretch: the flex columns fill the window here until the first drag, and after
-    that the widths belong to the user (the horizontal scrollbar covers anything wider than the window).
+    that the widths belong to the user. Widths set in a large window can push the prices out of a smaller one,
+    so there the columns give way, the flex columns first and none below its default width, and get their own
+    width back when there is room again. The horizontal scrollbar covers whatever is still wider than the window.
     """
 
     MIN, MAX = 40, 2000
 
-    def __init__(self, t: ttk.Treeview, name: str, settings: dict, fonts: dict, flex=()) -> None:
+    def __init__(self, t: ttk.Treeview, name: str, settings: dict, fonts: dict, flex=(),
+                 unscaled: dict[str, int] | None = None) -> None:
         self.t, self.name, self.settings, self.fonts = t, name, settings, fonts
+        self.unscaled = unscaled or {}
         self.defaults = self.widths()
         self.flex = [c for c in t["columns"] if c in flex]
-        self.custom = False
+        self.custom: dict[str, int] = {}  # the user's own widths, once they have set any
         self._restore()
-        self._before = self.widths()
+        self._before: dict[str, int] | None = None  # the widths when the mouse button went down on this table
         t.bind("<Configure>", lambda _e: self.fill(), add="+")
         t.bind("<ButtonPress-1>", self._press, add="+")
         t.bind("<ButtonRelease-1>", lambda _e: t.after_idle(self._dropped), add="+")
@@ -980,25 +1018,43 @@ class ColumnSizer:
             return
         ok = {c: max(self.MIN, min(self.MAX, w)) for c, w in saved.items()
               if c in self.defaults and type(w) is int}  # ignores columns a later version renamed
+        # Up to 0.5.1 the columns the user left alone were saved too, too narrow for a display above 100%.
+        ok = {c: self.defaults[c] if w == self.unscaled.get(c) else w for c, w in ok.items()}
         self._set(ok)
-        self.custom = bool(ok)
+        self.custom = {**self.widths(), **ok} if ok else {}
 
     def fill(self) -> None:
-        """Share spare window width between the flex columns, until the user has set widths."""
+        """Share the window's width out between the flex columns."""
         room = self.t.winfo_width() - 4  # borders
-        if self.custom or not self.flex or room < 50:
+        if not self.flex or room < 50:
+            return
+        if self.custom:
+            self._set(self._squeezed(room))
             return
         base = sum(self.defaults[c] for c in self.flex)
         spare = room - sum(self.defaults.values())
         self._set({c: max(self.defaults[c] * 3 // 5, self.defaults[c] + spare * self.defaults[c] // base)
                    for c in self.flex})
 
+    def _squeezed(self, room: int) -> dict[str, int]:
+        """The user's widths, narrowed as far as the window needs: the flex columns first, then the others."""
+        out = dict(self.custom)
+        for cols in (self.flex, [c for c in out if c not in self.flex]):
+            give = {c: max(0, out[c] - self.defaults[c]) for c in cols}
+            over = min(max(0, sum(out.values()) - room), sum(give.values()))
+            for c, g in give.items():
+                if g:
+                    out[c] -= min(g, math.ceil(over * g / sum(give.values())))
+        return out
+
     def _press(self, _e) -> None:
         self._before = self.widths()
 
     def _dropped(self) -> None:
-        if self.t.winfo_exists() and self.widths() != self._before:
-            self._remember()
+        # A release can come without a press here: the double-click on the title bar that maximises the window.
+        before, self._before = self._before, None
+        if before is not None and self.t.winfo_exists() and self.widths() != before:
+            self._remember(before)
 
     def _double(self, e):
         if self.t.identify_region(e.x, e.y) != "separator":
@@ -1008,22 +1064,24 @@ class ColumnSizer:
 
     def fit(self, col: str) -> None:
         """Make a column just wide enough for its heading and its longest value."""
+        before = self.widths()
         longest = max((self.t.set(i, col) for i in self.t.get_children("")), key=len, default="")
         need = max(self.fonts["mono"].measure(longest) + 16,
                    self.fonts["small"].measure(self.t.heading(col, "text")) + 24)
         self.t.column(col, width=max(self.MIN, min(self.MAX, need)))
-        self._remember()
+        self._remember(before)
 
-    def _remember(self) -> None:
-        self.custom = True
-        self._before = self.widths()
+    def _remember(self, before: dict[str, int]) -> None:
+        """Keep the widths that changed. The others may only be squeezed, so they stay as the user set them."""
+        now = self.widths()
+        self.custom = {**now, **{c: w for c, w in self.custom.items() if now[c] == before[c]}}
         if not isinstance(self.settings.get("columns"), dict):
             self.settings["columns"] = {}
-        self.settings["columns"][self.name] = self.widths()
+        self.settings["columns"][self.name] = dict(self.custom)
         save_settings(self.settings)
 
     def reset(self) -> None:
-        self.custom = False
+        self.custom = {}
         self._set(self.defaults)
         self.fill()
 
@@ -1056,7 +1114,7 @@ class SkuPicker(tk.Toplevel):
         super().__init__(app)
         self.app, self.game, self.on_pick = app, game, on_pick
         self.title("Choose printing")
-        self.geometry("900x500")
+        self.geometry(f"{app.px(900)}x{app.px(500)}")
         self.configure(bg=th.BG)
         self.transient(app)
         top = ttk.Frame(self, padding=(16, 14, 16, 6))
@@ -1076,7 +1134,7 @@ class SkuPicker(tk.Toplevel):
         self.t = ttk.Treeview(box, columns=cols, show="headings", selectmode="browse")
         for c, h, w in zip(cols, ("CARD", "SET", "#", "FINISH", "VARIANT", "SKU"), (220, 60, 60, 80, 190, 240)):
             self.t.heading(c, text=h, anchor="w")
-            self.t.column(c, width=w)
+            self.t.column(c, width=app.px(w))
         th.style_tree(self.t)
         self.t.pack(fill="both", expand=True)
         self.t.bind("<Double-1>", lambda _e: self.choose())

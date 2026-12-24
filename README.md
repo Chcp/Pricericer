@@ -33,7 +33,8 @@ A self-contained Windows app (no Python needed to run it) with four tabs:
 Ctrl 0 do the same from the keyboard. The size you choose is remembered.
 
 Drag the divider between two column headings to resize a column on Price board or Reconcile, or double-click it
-to fit the contents. Widths are remembered. **View > Reset column widths** restores the defaults.
+to fit the contents. Widths are remembered; in a window too small for them the
+columns you widened give way, CARD first, so the prices stay in view. **View > Reset column widths** restores the defaults.
 
 Everything lives in the app's own folder: `inputs`, `reports` and `data` (the live database, `data\pricer.db`).
 That is this repository when you run from source or from `dist\Pricer.exe`, and `Documents\Pricer` if the exe is moved

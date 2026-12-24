@@ -166,7 +166,7 @@ def test_double_click_fits_column_to_contents(app):
 def test_bad_saved_widths_are_ignored(app):
     t = gui.ttk.Treeview(app, columns=("card", "set"), show="headings")
     for bad in ([], {"search": 3}, {"search": {"gone": 90, "set": "wide"}}):
-        assert gui.ColumnSizer(t, "search", {"columns": bad}, app.f).custom is False
+        assert gui.ColumnSizer(t, "search", {"columns": bad}, app.f).custom == {}
     t.destroy()
 
 
@@ -229,3 +229,104 @@ def test_card_list_screen(app, tmp_path, monkeypatch, fab_files):
     assert str(app.list_button["state"]) == "normal"
     app.clear_card_list()
     assert app.priced == [] and "MOXFIELD" in app.list_summary.get("1.0", "end")
+
+
+@pytest.mark.parametrize("screen, dpi, need, size", [
+    ((1920, 1080), 1.0, 900, (1280, 800)),
+    ((2560, 1440), 1.5, 1300, (1920, 1200)),       # the text is 1.5 times as big, so the window is too
+    ((2560, 1440), 1.0, 1500, (1500, 800)),        # never narrower than its header
+    ((1366, 768), 1.25, 1100, (1346, 658)),        # a small screen: as much as there is, clear of the taskbar
+])
+def test_opening_size(screen, dpi, need, size):
+    w, h, x, y = gui.opening_place(*screen, dpi, need)
+    assert (w, h) == size
+    assert 0 <= x and x + w <= screen[0] and 0 <= y and y + h <= screen[1]
+
+
+def test_sizes_follow_the_display_scaling(app):
+    """On a 150% display fonts grow with Windows' setting, and so must what is measured in pixels."""
+    was = float(app.tk.call("tk", "scaling"))
+    try:
+        app.tk.call("tk", "scaling", 1.5 * 96 / 72)
+        assert gui.th.display_scale(app) == pytest.approx(1.5, abs=0.02)
+        gui.th.set_scale(app, app.f, 1.0)
+        assert int(gui.ttk.Style(app).lookup("Treeview", "rowheight")) == 39
+    finally:
+        app.tk.call("tk", "scaling", was)
+        gui.th.set_scale(app, app.f, 1.0)
+
+
+def test_nothing_important_is_cut_off_in_a_narrow_window(app):
+    app.geometry("1000x620")
+    app.update()
+    clock = app.state_lab.master
+    if not clock.winfo_viewable():
+        pytest.skip("window not mapped")
+    for v, _lab in app.kpi.values():
+        v.set("1,000,000,000")
+    app.update()
+    assert clock.winfo_rootx() + clock.winfo_reqwidth() <= app.winfo_rootx() + app.winfo_width()
+    app.nb.select(0)
+    app.search_info.set("A long hint. " * 40)
+    app.update()
+    hint = next(w for w in app.search_tree.master.master.winfo_children() if isinstance(w, gui.ttk.Label))
+    assert hint.winfo_reqwidth() <= app.winfo_width() and hint.winfo_height() > app.f["ui"].metrics("linespace") * 1.8
+    app.refresh_status()
+    app.geometry("1280x800")
+    app.update()
+
+
+def test_a_wide_saved_column_does_not_hide_the_prices(app):
+    app.geometry("1280x800")
+    app.nb.select(1)
+    app.update()
+    t, sizer = app.list_tree, app.sizers["list"]
+    if not t.winfo_viewable():
+        pytest.skip("window not mapped")
+    sizer.fill()
+    try:
+        saved = {**sizer.defaults, "card": 900}
+        app.settings["columns"] = {"list": dict(saved)}
+        sizer._restore()
+        sizer.fill()
+        assert sizer.widths()["card"] < 400                                     # narrowed to what the window has room for
+        assert sum(sizer.widths().values()) <= max(t.winfo_width(), sum(sizer.defaults.values()))
+        app.settings["columns"] = {"list": {**sizer.defaults, "card": 900, "bid": 500}}
+        sizer._restore()
+        sizer.fill()
+        assert sum(sizer.widths().values()) <= max(t.winfo_width(), sum(sizer.defaults.values()))
+        assert all(w >= sizer.defaults[c] for c, w in sizer.widths().items())
+        _drag(app, t, "qty", 20)                                                # another column is dragged
+        kept = gui.load_settings()["columns"]["list"]
+        assert kept["card"] == 900 and abs(kept["qty"] - saved["qty"] - 20) <= 6    # the user's own width is not lost
+    finally:
+        app.reset_columns()
+        app.nb.select(0)
+
+
+def test_a_release_without_a_press_saves_no_widths(app):
+    """Maximising by a double-click on the title bar ends with a button release over the table."""
+    app.geometry("1280x800")
+    app.nb.select(0)
+    app.update()
+    t = app.search_tree
+    if not t.winfo_viewable():
+        pytest.skip("window not mapped")
+    app.reset_columns()
+    app.geometry("1500x800")
+    app.update()
+    t.event_generate("<ButtonRelease-1>", x=300, y=200)
+    app.update()
+    assert "columns" not in gui.load_settings()
+    app.geometry("1280x800")
+    app.update()
+
+
+def test_untouched_columns_saved_by_an_older_version_get_the_new_default(app):
+    t = gui.ttk.Treeview(app, columns=("card", "set", "num"), show="headings")
+    for c, w in (("card", 460), ("set", 110), ("num", 120)):    # the defaults on a 200% display
+        t.column(c, width=w)
+    saved = {"columns": {"search": {"card": 1451, "set": 55, "num": 90}}}
+    sizer = gui.ColumnSizer(t, "search", saved, app.f, flex=("card",), unscaled={"card": 230, "set": 55, "num": 60})
+    assert sizer.widths() == {"card": 1451, "set": 110, "num": 90}
+    t.destroy()

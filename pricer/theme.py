@@ -45,13 +45,18 @@ def fonts(root: tk.Misc) -> dict[str, tkfont.Font]:
             for name, (kind, size, bold) in FONT_SPECS.items()}
 
 
+def display_scale(root: tk.Misc) -> float:
+    """The display's own scaling (Windows' 125%, 150%, ...). Fonts follow it by themselves; pixel sizes do not."""
+    return max(1.0, root.winfo_fpixels("1i") / 96)
+
+
 def set_scale(root: tk.Misc, f: dict[str, tkfont.Font], scale: float) -> float:
     """Resize every themed font and the table row height. Returns the scale actually applied."""
     scale = max(MIN_SCALE, min(MAX_SCALE, round(scale, 2)))
     for name, (_kind, size, _bold) in FONT_SPECS.items():
         f[name].configure(size=max(6, round(size * scale)))
     s = ttk.Style(root)
-    s.configure("Treeview", rowheight=round(ROW_HEIGHT * scale))
+    s.configure("Treeview", rowheight=round(ROW_HEIGHT * scale * display_scale(root)))
     return scale
 
 
@@ -81,6 +86,8 @@ def apply(root: tk.Tk) -> dict[str, tkfont.Font]:
                 indicatorbackground=PANEL_2, indicatorforeground=ACCENT)
     s.configure("Plain.TCheckbutton", background=BG, foreground=TEXT, focuscolor=BG,
                 indicatorbackground=PANEL_2, indicatorforeground=ACCENT)
+    for style in ("Panel.TCheckbutton", "Plain.TCheckbutton"):
+        s.configure(style, indicatorsize=round(10 * display_scale(root)))
     s.map("Plain.TCheckbutton", background=[("active", BG)])
     s.map("Panel.TCheckbutton", background=[("active", PANEL)], foreground=[("disabled", MUTED)],
           indicatorbackground=[("disabled", PANEL)])
