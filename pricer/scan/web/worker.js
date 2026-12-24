@@ -38,6 +38,7 @@ async function crop(pics, q, w = 180, h = 252) {
 const jobs = {
   async load() {
     const [nets, prints, pack, kernels] = await Promise.all([bytes("../data/nets.bin"), bytes("../data/prints.bin"), bytes("api/pack"), bytes("kernels.wasm")]);
+    if (!WebAssembly.validate(kernels)) throw new Error("This browser is too old for scanning. Please update it, then open this page again.");
     cat = new Catalogue(open(pack));
     scanner = new Scanner(await Nets.create(open(nets), kernels), open(prints), cat);
     const { made, prices, sets, unseen } = cat.head;

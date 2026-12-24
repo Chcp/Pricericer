@@ -1,6 +1,6 @@
 // Draws the batch: the photo with its marks on the left (or on top), the cards with their prices beside it.
 
-import { ask, batch, cardsOf, change, changePhoto, choose, counted, photoOf, remove, removePhoto, saveList, saveTest, startAgain, type } from "./app.js";
+import { ask, batch, cardsOf, change, changePhotos, choose, counted, photoOf, remove, removePhotos, saveList, saveTest, startAgain, type } from "./app.js";
 import { CONDITIONS, chosen, doubtful, folded, money, offer, otherFinishes, price, report, status, totals } from "./batch.js";
 import { FINISH_NAMES } from "./data.js";
 import { $, choices, h, icon, say, stepper, svg } from "./dom.js";
@@ -26,7 +26,7 @@ const mark = (card) => MARKS[status(card, settings).mark];
 export const printingText = (o) => [o.game === "fab" ? o.number : `${o.setName} ${o.number}`, o.label && small(o.label)].filter(Boolean).join(", ");
 export const about = (card) => { const c = chosen(card); return `${printingText(c)}${c.finishes.length === 1 || /^(nonfoil|standard)$/.test(card.finish) ? "" : `, ${small(FINISH_NAMES[card.finish])}`}`; };
 export const setAnd = (o) => [o.setName, o.game === "fab" && o.edition !== "none" && o.label ? small(o.label) : ""].filter(Boolean).join(", ");
-export const titleOf = (photo) => photo.name || `Photo ${batch.photos.indexOf(photo) + 1 || batch.photos.length + 1}`;
+export const titleOf = (photo, ...more) => (more.length ? "Single cards" : photo.name || `Photo ${batch.photos.indexOf(photo) + 1 || batch.photos.length + 1}`);
 export const placeOf = (card) => { const p = photoOf(card); return p && settings.mode === "binder" ? `${titleOf(p)}, row ${card.row}, pocket ${card.column}` : ""; };
 
 // ---- the photo ----
@@ -125,34 +125,36 @@ const finder = (label, hint, pick) => {
 const priceRange = (o) => { const all = o.finishes.map((f) => o.prices[f].low).filter(Boolean); return all.length ? money(Math.min(...all)) + (Math.max(...all) > Math.min(...all) ? ` to ${money(Math.max(...all))}` : "") : "No price"; };
 
 export function draw() {
-  const list = $("list"), groups = [];
-  for (const photo of [...batch.photos].reverse()) groups.push(group(photo, cardsOf(photo)));
-  const typed = batch.cards.filter((c) => !c.photo);
-  if (typed.length) groups.push(h("section.group", { "aria-label": "Typed in" }, h("div.head", {}, h("h2", {}, "Typed in"), h("span.sum", {}, sum(typed))), rows(typed)));
-  list.replaceChildren(...groups);
+  const list = $("list"), groups = [], typed = batch.cards.filter((c) => !c.photo);
+  for (const photo of [...batch.photos].reverse()) {                      // one card per photo, as from a webcam, needs no heading each
+    const cards = cardsOf(photo), alone = cards.length === 1 && chosen(cards[0]) && !photo.held && settings.mode !== "binder";
+    if (alone && groups.at(-1)?.alone) { groups.at(-1).photos.push(photo); groups.at(-1).cards.push(...cards); } else groups.push({ alone, photos: [photo], cards });
+  }
+  list.replaceChildren(...groups.map(group), typed.length ? h("section.group", { "aria-label": "Typed in" }, h("div.head", {}, h("h2", {}, "Typed in"), h("span.sum", {}, sum(typed))), rows(typed)) : "");
   drawStage();
   drawTotals();
 }
 
 const sum = (cards) => { const t = totals(cards, settings); return `${t.cards} ${t.cards === 1 ? "card" : "cards"}, ${money(settings.mode === "buy" ? t.offer : t.low)}`; };
 
-/** Everything from one photo: its settings, the places without a name, then the cards. */
-function group(photo, cards) {
+/** Everything from one photo, or from a run of photos with a card each: its settings, the places without a name, then the cards. */
+function group({ photos, cards }) {
+  const [photo] = photos, title = titleOf(...photos), all = (what) => changePhotos(photos, what);
   if (photo.held) {
     const before = batch.photos.find((p) => p.id === photo.held.photo);
-    return h("section.group.held", { "aria-label": titleOf(photo) }, h("div.head", {}, thumb(photo), h("h2", {}, titleOf(photo))), h("p", {}, `This looks like ${before ? titleOf(before) : "an earlier photo"} again: ${photo.held.same} of its ${cards.length} cards are the same.`),
-      h("div.acts", {}, h("button", { onclick: () => removePhoto(photo) }, "Leave it out"), h("button", { onclick: () => { changePhoto(photo, { held: null }); } }, "Add it anyway")));
+    return h("section.group.held", { "aria-label": title }, h("div.head", {}, thumb(photo), h("h2", {}, title)), h("p", {}, `This looks like ${before ? titleOf(before) : "an earlier photo"} again: ${photo.held.same} of its ${cards.length} cards are the same.`),
+      h("div.acts", {}, h("button", { onclick: () => removePhotos(photos) }, "Leave it out"), h("button", { onclick: () => all({ held: null }) }, "Add it anyway")));
   }
   const known = cards.filter(chosen), lost = cards.filter((c) => !chosen(c)), plain = known.length ? photo.finish === "plain" ? "plain" : "foil" : "";
-  return h("section.group", { "aria-label": titleOf(photo) },
+  return h("section.group", { "aria-label": title },
     h("details.head", { open: photo.open, ontoggle: (e) => { photo.open = e.currentTarget.open; } },
-      h("summary", {}, thumb(photo), h("h2", {}, titleOf(photo)), h("span.sum", {}, sum(cards)), icon("open")),
+      h("summary", {}, thumb(photo), h("h2", {}, title), h("span.sum", {}, sum(cards)), icon("open")),
       h("div.whole", {},
-        settings.mode === "binder" ? h("label", {}, "Name of this page", h("input", { value: photo.name, placeholder: titleOf(photo), onchange: (e) => changePhoto(photo, { name: e.target.value.trim() }) })) : null,
-        h("div", {}, h("span.label", {}, "Finish of all"), choices("Finish of all cards on this photo", [["plain", "Plain"], ["foil", "Foil"]], plain, (finish) => changePhoto(photo, { finish }))),
-        h("div", {}, h("span.label", {}, "Condition of all"), choices("Condition of all cards on this photo", Object.entries(CONDITIONS).map(([k]) => [k, k]), photo.condition, (condition) => changePhoto(photo, { condition }))),
-        h("div", {}, h("span.label", {}, "Copies in each pocket"), stepper("Copies in each pocket", photo.copies, (copies) => changePhoto(photo, { copies }))),
-        h("button.quiet", { onclick: () => removePhoto(photo) }, "Remove this photo"))),
+        settings.mode === "binder" ? h("label", {}, "Name of this page", h("input", { value: photo.name, placeholder: title, onchange: (e) => all({ name: e.target.value.trim() }) })) : null,
+        h("div", {}, h("span.label", {}, "Finish of all"), choices(`Finish of all cards, ${title}`, [["plain", "Plain"], ["foil", "Foil"]], plain, (finish) => all({ finish }))),
+        h("div", {}, h("span.label", {}, "Condition of all"), choices(`Condition of all cards, ${title}`, Object.entries(CONDITIONS).map(([k]) => [k, k]), photo.condition, (condition) => all({ condition }))),
+        h("div", {}, h("span.label", {}, photos.length > 1 ? "Copies of each" : "Copies in each pocket"), stepper("Copies of each card", photo.copies, (copies) => all({ copies }))),
+        h("button.quiet", { onclick: () => removePhotos(photos) }, photos.length > 1 ? `Remove these ${photos.length} cards` : "Remove this photo"))),
     lost.length ? h("div.lost", {}, h("p", {}, lost.length === 1 ? "One place without a name. Tap it to say what it is." : `${lost.length} places without a name. Tap one to say what it is.`),
       h("div.tiles", {}, lost.map((c) => h("button", { id: `tile-${c.id}`, "aria-label": `Not recognised, row ${c.row}, pocket ${c.column}`, onclick: () => openCard(c) }, h("img", { src: url(c), alt: "", width: 60, height: 84 }), icon("dash")))),
       h("button.quiet", { onclick: () => remove(lost) }, lost.length === 1 ? "Leave it out" : "Leave them all out"), lost.filter((c) => opened === c.id).map(row)) : null,
@@ -273,8 +275,8 @@ export function drawCard(card) {
   if (was === -1) li.focus({ preventScroll: true }); else if (was >= 0) (li.querySelectorAll("button, input")[was] ?? li).focus({ preventScroll: true });
   const on = $(`on-${card.id}`);
   if (on && shown) on.replaceWith(outline(card));
-  const head = li.closest(".group")?.querySelector(".head .sum"), photo = photoOf(card);
-  if (head) head.textContent = sum(photo ? cardsOf(photo) : batch.cards.filter((c) => !c.photo));
+  const box = li.closest(".group"), head = box?.querySelector(".head .sum"), mine = (c) => box.contains($(`row-${c.id}`) ?? $(`tile-${c.id}`));
+  if (head) head.textContent = sum(batch.cards.filter(mine));
 }
 
 // ---- top and bottom ----

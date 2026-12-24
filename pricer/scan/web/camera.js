@@ -21,7 +21,7 @@ export class Camera {
     this.video = h("video", { srcObject: this.stream, muted: true, playsInline: true, "aria-label": "Live picture from the camera" });
     this.marks = svg("svg", { class: "marks" });
     const self = h("input", { type: "checkbox", checked: this.byItself, onchange: () => { this.byItself = self.checked; } });
-    this.stage.replaceChildren(h("div.live", {}, this.video, this.marks), h("div.bar", {}, h("label.check", {}, self, "Add each card by itself"), h("button", { onclick: () => this.stop() }, "Close camera")));
+    this.stage.replaceChildren(h("div.live", {}, this.video, this.marks), h("div.bar", {}, h("label.flag", {}, self, "Add each card by itself"), h("button", { onclick: () => this.stop() }, "Close camera")));
     await this.video.play();
     this.watch();
   }

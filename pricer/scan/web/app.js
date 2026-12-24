@@ -21,6 +21,7 @@ worker.onmessage = ({ data: { id, step, value, error } }) => {
   waiting.delete(id);
   if (error) w.fail(new Error(error)); else w.done(value);
 };
+worker.onerror = () => view.failed("The scanner could not start in this browser. Please update it, or open this page in Chrome or Edge.");
 export const ask = (job, data = {}, tell = null, transfer = []) => new Promise((done, fail) => {
   waiting.set(++asked, { done, fail, tell });
   worker.postMessage({ id: asked, job, ...data }, transfer);
@@ -63,27 +64,28 @@ export function remove(cards) {
   note(`Removed ${what}`, "Undo", () => { batch.cards.push(...cards); cards.forEach(keep); view.draw(); });
 }
 
-export function removePhoto(photo) {
-  const cards = cardsOf(photo);
-  batch.photos = batch.photos.filter((p) => p !== photo);
-  batch.cards = batch.cards.filter((c) => c.photo !== photo.id);
-  drop(photo.id);
-  for (const c of cards) drop(c.id);
+export function removePhotos(photos) {
+  const cards = photos.flatMap(cardsOf);
+  batch.photos = batch.photos.filter((p) => !photos.includes(p));
+  batch.cards = batch.cards.filter((c) => !cards.includes(c));
+  for (const x of [...photos, ...cards]) drop(x.id);
   view.show(batch.photos.at(-1) ?? null);
   view.draw();
-  note(`Removed ${view.titleOf(photo)}`, "Undo", () => { batch.photos.push(photo); batch.photos.sort((a, b) => a.order - b.order); batch.cards.push(...cards); [photo, ...cards].forEach(keep); view.show(photo); view.draw(); });
+  note(`Removed ${view.titleOf(...photos)}`, "Undo", () => { batch.photos.push(...photos); batch.photos.sort((a, b) => a.order - b.order); batch.cards.push(...cards); [...photos, ...cards].forEach(keep); view.show(photos.at(-1)); view.draw(); });
 }
 
-/** Finish, condition and copies for a whole photo; it is also how the next photo starts. */
-export function changePhoto(photo, what) {
-  Object.assign(photo, what);
-  keep(photo);
+/** Finish, condition and copies for whole photos; it is also how the next photo starts. */
+export function changePhotos(photos, what) {
   const { finish, condition, copies } = what;
-  for (const c of cardsOf(photo)) {
-    if (finish && chosen(c)) c.finish = finishOf(chosen(c), finish);
-    if (condition) c.condition = condition;
-    if (copies) c.qty = copies;
-    keep(c);
+  for (const photo of photos) {
+    Object.assign(photo, what);
+    keep(photo);
+    for (const c of cardsOf(photo)) {
+      if (finish && chosen(c)) c.finish = finishOf(chosen(c), finish);
+      if (condition) c.condition = condition;
+      if (copies) c.qty = copies;
+      keep(c);
+    }
   }
   if (finish) saveSettings({ finish });
   if (condition) saveSettings({ condition });
@@ -146,6 +148,14 @@ export function take(photo, found, ms) {
     finish: c.state === "unknown" ? photo.finish : finishOf(c.options[0], c.foil >= STAR ? "foil" : photo.finish), condition: photo.condition, qty: photo.copies, done: false, picture: c.picture,
     said: { state: c.state, by: c.by ?? "picture", ms: Math.round(ms / found.length), like: c.like, lead: c.lead, foil: c.foil, prices: batch.info.prices, options: c.options.slice(0, 5).map(identity) },
   }));
+  if (!cards.length) {
+    view.show(photo);                                                     // look at it, but it is not part of the batch
+    const heard = "No cards found. Fill the frame with them and try again";
+    say(heard);
+    note(`${heard}.`);
+    signal(false);
+    return;
+  }
   photo.turn = upright(cards);
   photo.held = seenBefore(cards, counted());
   batch.photos.push(photo);
@@ -154,10 +164,8 @@ export function take(photo, found, ms) {
   view.show(photo);
   view.draw();
   const open = cards.filter((c) => status(c, settings).mark !== "sure").length;
-  const heard = cards.length ? `${cards.length} ${cards.length === 1 ? "card" : "cards"}, ${open ? `${open} to check` : "all sure"}` : "No cards found. Fill the frame with them and try again";
-  say(heard);
-  if (!cards.length) note(`${heard}.`);
-  signal(!open && cards.length > 0);
+  say(`${cards.length} ${cards.length === 1 ? "card" : "cards"}, ${open ? `${open} to check` : "all sure"}`);
+  signal(!open);
 }
 
 /** Two short tones or one low one, and a short buzz. */
