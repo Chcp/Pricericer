@@ -5,7 +5,8 @@
 // person has answered or corrected it. `said` is what the scanner said at first; it never changes.
 
 const DOUBT = 0.5;                                                        // a lowest price under this share of the next one may be a wrong match
-const GAP = 500;                                                          // cents: from here the other finish's price is worth a mention
+const GAP = 500;                                                          // cents: from here another finish or a look-alike is worth a mention
+const LEVEL = 1.5;                                                        // printings this close in the scanner's score look the same to it
 const AGAIN = 0.7;                                                        // a page with this share of its cards on an earlier photo is that page again
 const NOTHING = { low: 0, next: 0, bid: 0, stores: 0 };
 
@@ -24,11 +25,27 @@ export const price = (card) => chosen(card)?.prices[card.finish] ?? NOTHING;
 export const doubtful = ({ low, next }) => low > 0 && low < next * DOUBT;
 export const money = (cents) => `A$${(cents / 100).toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** "sure", "check" or "unknown", with the question to ask. */
+/**
+ * The printings that look the same down to the small print, such as a stamped promo or a reprint from The List, when they
+ * sell for quite different prices. Numbered copies (123z) are too rare to ask about every time.
+ */
+export function twins(card) {
+  const c = chosen(card), same = card.options.filter((o) => o.print === c.print && Math.abs(o.score - c.score) < LEVEL && !/\dz$/.test(o.number)), lows = same.map((o) => o.prices[finishOf(o, card.finish)].low).filter(Boolean);
+  return lows.length > 1 && Math.max(...lows) - Math.min(...lows) > GAP ? same : [];
+}
+
+const TELLS = [
+  [(o) => o.set === "plst", "One from The List has a small symbol in its bottom left corner."],
+  [(o) => /\d[ps]$/.test(o.number), "A promo has a date or a symbol stamped on its picture."],
+];
+
+/** "sure", "check" or "unknown", with the question to ask and the printings to choose from. */
 export function status(card, { look }) {
   if (!chosen(card)) return { mark: "unknown", ask: card.options.length ? "Is it one of these?" : "Type its number or name" };
   if (card.done) return { mark: "sure" };
-  if (card.said?.state === "check") return { mark: "check", ask: "Which printing is it?" };
+  if (card.said?.state === "check") return { mark: "check", ask: "Which printing is it?", from: card.options };
+  const same = twins(card);
+  if (same.length) return { mark: "check", ask: `Same number, another price. ${TELLS.filter(([is]) => same.some(is)).map(([, how]) => how).join(" ") || "Which one is it?"}`, from: same };
   if (look && price(card).low >= look * 100) return { mark: "check", ask: `Over A$${look}, so have a second look` };
   return { mark: "sure" };
 }
@@ -99,8 +116,8 @@ export function table(lines) {
 export function report(cards) {
   const same = (a, b) => a.game === b.game && a.set === b.set && a.number === b.number && a.name === b.name && a.edition === b.edition;
   const rows = cards.filter((c) => c.said).map((c) => {
-    const now = chosen(c), said = c.said.options[0];
-    return { said: c.said, now: now && { game: now.game, name: now.name, set: now.set, number: now.number, edition: now.edition, finish: c.finish },
+    const now = chosen(c), said = c.said.options[0], asked = c.said.state === "sure" && twins(c).length;
+    return { said: asked ? { ...c.said, state: "check" } : c.said, now: now && { game: now.game, name: now.name, set: now.set, number: now.number, edition: now.edition, finish: c.finish },
              right: Boolean(now && said && c.said.state !== "unknown" && same(now, said)), looked: c.done };
   });
   const of = (state) => rows.filter((r) => r.said.state === state), right = (list) => list.filter((r) => r.right).length;

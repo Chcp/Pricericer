@@ -20,6 +20,7 @@ PHOTOS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 PLAIN = ("nonfoil", "standard")
 STAR = 1                                                       # how surely the foil star must be read to call a card foil
 OTHERS = 3                                                     # printings to name in a note
+GAP, LEVEL = 500, 1.5                                          # as in web/batch.js
 
 
 def photos(paths: list[str]) -> list[Path]:
@@ -53,19 +54,33 @@ def scan(con: sqlite3.Connection, files: list[Path], foil: bool = False, conditi
             tell(f"{path.name}: this is not a photo that can be opened")
             continue
         cards = scanner.scan(photo)
-        took, sure = time.perf_counter() - start, sum(c.state == "sure" for c in cards)
-        named = sum(c.state != "unknown" for c in cards)
-        tell(f"{path.name}: {len(cards)} {'place' if len(cards) == 1 else 'places'}, {named} named, {sure} sure, {took:.1f} s")
-        for c in cards:
-            options = [scanner.cat.describe(o.p) for o in c.options]
-            if not options:
-                continue
-            top = options[0]
-            finish = finish_of(top["finishes"], foil or c.foil >= STAR)
-            line = {**{k: top[k] for k in ("game", "name", "set", "number", "edition", "variant")}, "qty": 1, "finish": finish,
-                    "condition": condition, "place": f"{path.stem}, row {c.row}, pocket {c.column}", "state": c.state,
-                    "low": top["low"][finish], "note": _note(c.state, options)}
-            yield {**line, "sku": None if c.state == "unknown" else sku_of(con, line)}
+        took = time.perf_counter() - start
+        lines = [_line(con, scanner.cat, c, path.stem, foil, condition) for c in cards if c.options]
+        sure, check = (sum(x["state"] == s for x in lines) for s in ("sure", "check"))
+        places = f"{len(cards)} {'place' if len(cards) == 1 else 'places'}"
+        tell(f"{path.name}: {places}, {sure + check} named, {sure} sure, {took:.1f} s")
+        yield from lines
+
+
+def _line(con: sqlite3.Connection, cat: engine.Catalogue, card: engine.Card, page: str, foil: bool, condition: str) -> dict:
+    options = [cat.describe(o.p) for o in card.options]
+    top = options[0]
+    finish = finish_of(top["finishes"], foil or card.foil >= STAR)
+    same = _twins(cat, card.options, options, finish) if card.state == "sure" else []
+    state = "check" if same else card.state
+    line = {**{k: top[k] for k in ("game", "name", "set", "number", "edition", "variant")}, "qty": 1, "finish": finish,
+            "condition": condition, "place": f"{page}, row {card.row}, pocket {card.column}", "state": state,
+            "low": top["low"][finish], "note": _note(state, same or options)}
+    return {**line, "sku": None if state == "unknown" else sku_of(con, line)}
+
+
+def _twins(cat: engine.Catalogue, found: list[engine.Option], options: list[dict], finish: str) -> list[dict]:
+    """The printings that look the same down to the small print, when they sell for quite different prices (web/batch.js)."""
+    first = found[0]
+    same = [d for o, d in zip(found, options) if cat.small_print(o.p) == cat.small_print(first.p)
+            and abs(o.score - first.score) < LEVEL and not re.search(r"\dz$", d["number"])]
+    lows = [low for d in same if (low := d["low"][finish_of(d["finishes"], finish not in PLAIN)])]
+    return same if len(lows) > 1 and max(lows) - min(lows) > GAP else []
 
 
 def _note(state: str, options: list[dict]) -> str:

@@ -169,15 +169,14 @@ export class Scanner {
   printing(pics, m) {
     const cat = this.cat, options = [];
     for (const a of m.near) if (a.like >= m.like - ALIKE) for (const p of cat.ofArt(a.art)) if (cat.name[p] === m.name) options.push({ p, score: PICTURE * a.like - (AGAIN.test(cat.numbers[p]) ? REPRINT : 0), foil: 0, read: 0 });
-    const number = (o) => cat.numbers[o.p].replace(/[psz★†]+$/, "").replace(/^.*-/, "") + " " + cat.code[o.p] + " " + cat.edition[o.p];
-    const several = new Set(options.map(number)).size > 1, fits = several || cat.line[options[0].p] === 1 || m.lead < SAFE ? this.reader.compare(pics, m.q, cat, options.map((o) => o.p)) : new Map();
+    const several = new Set(options.map((o) => cat.print(o.p))).size > 1, fits = several || cat.line[options[0].p] === 1 || m.lead < SAFE ? this.reader.compare(pics, m.q, cat, options.map((o) => o.p)) : new Map();
     for (const o of options) { const f = fits.get(o.p); if (f) { o.score += f.score; o.foil = f.foil; o.read = f.score; } else if (f === null) { o.score += UNREAD; o.read = UNREAD; } }
     const top = this.top(pics, m.q, new Set(options.map((o) => cat.top[o.p]))), against = (o) => top[cat.top[o.p]];
     for (const o of options) o.score += against(o);
     const rank = new Map(options.map((o) => [o, o.score + COMMON * Math.log2(1 + cat.sellers(o.p))]));
     options.sort((a, b) => rank.get(b) - rank.get(a));                    // small print nobody can read: the printing most stores sell goes first, and the page asks
     const [best] = options, out = (o) => against(o) <= OUT && o.read < best.read + READ_LEAD;            // unless its small print says otherwise
-    const other = options.filter((o) => number(o) !== number(best) && !out(o)).sort((a, b) => b.score - a.score)[0];
+    const other = options.filter((o) => cat.print(o.p) !== cat.print(best.p) && !out(o)).sort((a, b) => b.score - a.score)[0];
     return { options, clear: against(best) > OUT && (!other || best.score - other.score >= CLEAR + BLUR * Math.max(0, -best.read)), read: best.read >= READ };
   }
 

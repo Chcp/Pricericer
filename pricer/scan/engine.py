@@ -169,6 +169,10 @@ class Catalogue:
         """How many stores sell a printing, in the finish most of them sell."""
         return int(self.stores[self.first[p]:self.first[p + 1]].max(initial=0))
 
+    def small_print(self, p: int) -> tuple[int, str, int]:
+        """What the small print of a printing says. A stamped promo or a reprint from The List says the same as the original."""
+        return int(self.code[p]), re.sub(r"^.*-", "", re.sub(r"[psz★†]+$", "", self.numbers[p])), int(self.edition[p])
+
     def describe(self, p: int) -> dict:
         s = self.head["sets"][self.set[p]]
         names = [f for i, f in enumerate(FINISHES) if self.finishes[p] >> i & 1]
@@ -527,11 +531,8 @@ class Scanner:
         options = [Option(p, PICTURE * like - (REPRINT if AGAIN.search(cat.numbers[p]) else 0))
                    for a, like in m.near if like >= m.like - ALIKE for p in cat.of_art(a) if cat.name[p] == m.name]
 
-        def number(o: Option):
-            return re.sub(r"^.*-", "", re.sub(r"[psz★†]+$", "", cat.numbers[o.p])), cat.code[o.p], cat.edition[o.p]
-
         fits = {}
-        if len({number(o) for o in options}) > 1 or cat.line[options[0].p] == 1 or m.lead < SAFE:
+        if len({cat.small_print(o.p) for o in options}) > 1 or cat.line[options[0].p] == 1 or m.lead < SAFE:
             fits = self.reader.compare(pics, m.q, cat, [o.p for o in options])
         for o in options:
             if o.p in fits:
@@ -546,7 +547,7 @@ class Scanner:
         def out(o: Option) -> bool:                              # by its top, unless its small print says otherwise
             return against[cat.top[o.p]] <= OUT and o.read < top.read + READ_LEAD
 
-        other = max((o.score for o in options if number(o) != number(top) and not out(o)), default=None)
+        other = max((o.score for o in options if cat.small_print(o.p) != cat.small_print(top.p) and not out(o)), default=None)
         clear = other is None or top.score - other >= CLEAR + BLUR * max(0, -top.read)
         return options, clear and against[cat.top[top.p]] > OUT, top.read >= READ
 

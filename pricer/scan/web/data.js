@@ -62,12 +62,15 @@ export class Catalogue {
   /** How many stores sell a printing, in the finish most of them sell. */
   sellers(p) { return Math.max(...this.stores.subarray(this.first[p], this.first[p + 1]), 0); }
 
+  /** What the small print of a printing says. A stamped promo or a reprint from The List says the same as the original. */
+  print(p) { return [this.head.codes[this.code[p]], this.numbers[p].replace(/[psz★†]+$/, "").replace(/^.*-/, ""), this.head.editions[this.edition[p]]].join(" "); }
+
   /** Everything the page shows about a printing. */
   describe(p) {
     const s = this.head.sets[this.set[p]], prices = {};
     for (const f of this.finishesOf(p)) prices[f] = this.price(p, f);
     return {
-      p, game: s.game, name: this.names[this.name[p]], set: s.code, setName: s.name, year: s.year, number: this.numbers[p],
+      p, game: s.game, name: this.names[this.name[p]], set: s.code, setName: s.name, year: s.year, number: this.numbers[p], print: this.print(p),
       colour: this.head.colours[this.top[p]], edition: this.head.editions[this.edition[p]], variant: this.head.variants[this.variant[p]], finishes: this.finishesOf(p), prices,
       label: [this.head.editionNames[this.edition[p]], this.head.variantNames[this.variant[p]]].filter(Boolean).join(", "),
     };

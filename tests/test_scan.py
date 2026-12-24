@@ -92,6 +92,13 @@ def test_price_file_knows_the_pitch(shop):
     assert {("Spinal Crush", "red"), ("Truce", "blue"), ("Briar, Warden of Thorns", ""), ("Cavern of Souls", "")} <= colours
 
 
+def test_a_new_layout_of_the_price_file_gets_a_new_number(shop):
+    """Pricer keeps the file between starts. With the old number the page would be given a file that it cannot read."""
+    head, _ = blob.load(pack.build(shop)[0])
+    assert (head["version"], " ".join(head["arrays"])) == (
+        3, "names number fresh name set art line finishes edition variant rarity top total code low next bid stores")
+
+
 def test_price_file_is_made_again_only_when_something_changed(shop):
     before = pack.stamp(shop)
     assert pack.stamp(shop) == before
@@ -258,6 +265,15 @@ def test_qr_code():
     assert ["".join("#" if v else "." for v in row) for row in code] == GOLDEN.splitlines()
     with pytest.raises(ValueError):
         qr.matrix("x" * 200)
+
+
+# ---- the batch
+
+@pytest.mark.skipif(not NODE, reason="Node.js is not installed")
+def test_the_rules_of_a_batch_on_the_page():
+    run = subprocess.run([NODE, str(Path(__file__).with_name("scan_batch.mjs")), str(Path(quick.__file__).parent / "web" / "batch.js")],
+                         capture_output=True, encoding="utf-8", timeout=60)
+    assert run.returncode == 0, run.stderr
 
 
 # ---- quick entry

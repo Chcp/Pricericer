@@ -16,7 +16,8 @@ from tests.conftest import card  # noqa: E402
 
 # name, set, number and the number that picks the picture: two pairs share a picture and differ only in their small print
 CARDS = [("Amber Falcon", "xaa", "12", 1), ("Broken Compass", "xaa", "87", 2), ("Cinder Path", "xaa", "140", 3), ("Cinder Path", "xbb", "233", 3),
-         ("Dusk Warden", "xbb", "7", 4), ("Dusk Warden", "xaa", "201", 4), ("Ember Well", "xbb", "56", 5), ("Frost Lantern", "xbb", "301", 6)]
+         ("Dusk Warden", "xbb", "7", 4), ("Dusk Warden", "xaa", "201", 4), ("Ember Well", "xbb", "56", 5), ("Frost Lantern", "xbb", "301", 6),
+         ("Glass Anvil", "xbb", "310", 9), ("Glass Anvil", "xbb", "310p", 9)]
 NAMES = {(s, n): name for name, s, n, _ in CARDS}
 PAGE = [("xaa", "12"), ("xaa", "87"), ("xbb", "233"), ("xaa", "201"), ("xbb", "56"), ("xbb", "301")]
 # the same Flesh and Blood card in three pitches: one picture, another number, and a strip in another colour
@@ -93,6 +94,18 @@ def test_the_colour_of_the_strip_tells_the_pitch(scanner):
 def test_a_white_border_tells_an_old_reprint(scanner):
     found = scanner.scan(scan_cards.photo([scan_cards.draw(8, [], border=c) for c in BORDERS.values()], 2))
     assert said(scanner, found) == [((s, "300"), "sure", 1, i) for i, s in enumerate(BORDERS, 1)]
+
+
+def test_a_promo_that_repeats_the_number_is_a_question_only_when_its_price_is_another(scanner, monkeypatch):
+    cat, (found,) = scanner.cat, scanner.scan(scan_cards.photo([picture(("xbb", "310"))], 1))
+    options = [cat.describe(o.p) for o in found.options]
+    assert (found.state, [d["number"] for d in options]) == ("sure", ["310", "310p"])
+    for price, asked in ((1500, []), (1501, options)):
+        low = np.full_like(cat.low, 1000)
+        low[cat.first[found.options[1].p]] = price
+        monkeypatch.setattr(cat, "low", low)
+        assert [d["number"] for d in folder._twins(cat, found.options, [cat.describe(o.p) for o in found.options], "nonfoil")] == \
+            [d["number"] for d in asked]
 
 
 def test_nothing_on_an_empty_table(scanner):

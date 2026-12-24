@@ -20,7 +20,7 @@ from pricer.labels import EDITIONS, PITCH_COLOURS, variant_label
 from pricer.scan import blob
 from pricer.search import CONDITION_ORDER
 
-VERSION = 2
+VERSION = 3                                       # kept on disk between starts, so a new layout needs a new number
 FINISHES = ("nonfoil", "foil", "etched", "standard", "rainbow", "cold", "gold_cold")       # the order web/data.js knows
 RARITIES = " CURMSTFLPVB"                                                                  # the letters printed on cards
 LETTER = {"common": "C", "uncommon": "U", "rare": "R", "mythic": "M", "majestic": "M", "special": "S", "bonus": "S",

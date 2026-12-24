@@ -15,7 +15,7 @@ const STEP = 6;                                                           // gro
 const SLOW = 2500;                                                        // milliseconds after which the wait for the card list is explained
 const FEW = 4;                                                            // printings to offer straight in the list; more behind a button
 
-let shown = null, camera = null, phone = false, opened = null, room = STEP;
+let shown = null, camera = null, phone = false, opened = null, room = STEP, broken = false;
 const pictures = new Map();                                               // a card's or photo's picture as an address
 const drawn = new Map();                                                  // the groups on the page: {stamp, box}
 
@@ -207,14 +207,14 @@ function rows(cards) {
 }
 
 function row(card) {
-  const c = chosen(card), { mark: state, ask: question } = status(card, settings), open = opened === card.id;
+  const c = chosen(card), s = status(card, settings), state = s.mark, open = opened === card.id;
   const li = h(`li.row.${state}${open ? ".open" : ""}`, { id: `row-${card.id}`, tabIndex: -1, onkeydown: (e) => keys(e, card) });
   const turn = () => openCard(open ? null : card);
   if (c) li.append(
     h("button.face", { tabIndex: -1, "aria-hidden": "true", onclick: turn }, card.picture ? h("img", { src: url(card), alt: "", width: 60, height: 84 }) : h("span.blank"), icon(mark(card)[0])),
     h("button.what", { "aria-expanded": String(open), onclick: turn }, h("span.unseen", {}, `${mark(card)[1]}: `), h("span.name", {}, c.name), h("span.about", {}, pip(c), about(card)), settings.mode === "binder" && card.row ? h("span.about", {}, `Row ${card.row}, pocket ${card.column}`) : null),
     worth(card), chips(card));
-  if (question && c && !(open && card.said?.state === "check")) li.append(questionFor(card, question));   // open, its printings carry the question
+  if (s.ask && c && !(open && s.from)) li.append(questionFor(card, s));   // open, its printings carry the question
   if (open) li.append(editor(card));
   return li;
 }
@@ -240,9 +240,9 @@ function chips(card) {
 }
 
 /** One card's question, answered with one tap. */
-function questionFor(card, question) {
-  const c = chosen(card), sureOf = card.said?.state !== "check", list = sureOf ? [c] : card.options.slice(0, FEW);
-  if (!sureOf && !list.includes(c)) list.unshift(c);
+function questionFor(card, { ask: question, from }) {
+  const c = chosen(card), sureOf = !from, list = sureOf ? [c] : from.slice(0, FEW);
+  if (!list.includes(c)) list.unshift(c);
   return h("div.question", {}, h("p", {}, question), h("div.answers", {}, list.map((o) => h("button", { className: o === c ? "first" : "", onclick: () => choose(card, o) }, h("span", {}, ...(sureOf ? ["It is right"] : [pip(o), printingText(o)])), sureOf ? null : h("small", {}, priceRange(o)))),
     card.options.length > list.length || sureOf ? h("button.quiet", { onclick: () => openCard(card) }, sureOf ? "Change it" : "Others") : null));
 }
@@ -292,12 +292,12 @@ export function nextQuestion(after = null) {
 /** Keys on a row, for the PC. */
 function keys(e, card) {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "INPUT" || !chosen(card)) return;
-  const list = [...document.querySelectorAll("#list .row")], at = list.indexOf(e.currentTarget), c = chosen(card), go = (i) => { list[i]?.focus(); list[i]?.scrollIntoView({ block: "nearest" }); }, order = Object.keys(CONDITIONS);
+  const list = [...document.querySelectorAll("#list .row")], at = list.indexOf(e.currentTarget), c = chosen(card), go = (i) => { list[i]?.focus(); list[i]?.scrollIntoView({ block: "nearest" }); }, order = Object.keys(CONDITIONS), from = opened === card.id ? card.options : status(card, settings).from ?? card.options;
   const act = {
     ArrowDown: () => go(at + 1), ArrowUp: () => go(at - 1), n: () => nextQuestion(card), Delete: () => { remove([card]); },
     "+": () => change(card, { qty: card.qty + 1 }), "=": () => change(card, { qty: card.qty + 1 }), "-": () => change(card, { qty: Math.max(1, card.qty - 1) }),
     f: () => change(card, { finish: c.finishes[(c.finishes.indexOf(card.finish) + 1) % c.finishes.length] }), c: () => change(card, { condition: order[(order.indexOf(card.condition) + 1) % order.length] }),
-  }[e.key] ?? (/^[1-9]$/.test(e.key) && card.options[e.key - 1] ? () => choose(card, card.options[e.key - 1]) : null);
+  }[e.key] ?? (/^[1-9]$/.test(e.key) && from[e.key - 1] ? () => choose(card, from[e.key - 1]) : null);
   if (!act) return;
   e.preventDefault();
   act();
@@ -321,7 +321,7 @@ export function drawCard(card) {
 export function drawTotals() {
   const cards = counted(), t = totals(cards, settings), buy = settings.mode === "buy", old = batch.info && (Date.now() - Date.parse(batch.info.prices)) / 864e5 > 14;
   const words = [`${t.cards} ${t.cards === 1 ? "card" : "cards"}${buy ? ` that sell from ${money(t.low)}` : ""}`, t.unpriced ? `${t.unpriced} without a price` : ""].filter(Boolean).join(", ");
-  $("total").replaceChildren(h("strong", {}, money(buy ? t.offer : t.low)), h("span", {}, cards.length ? words : batch.info ? `Prices from ${date(batch.info.prices)}${old ? ", over two weeks old" : ""}` : performance.now() < SLOW ? "Loading the card list" : "Getting the latest prices ready. This takes a few seconds after a price update."),
+  $("total").replaceChildren(h("strong", {}, money(buy ? t.offer : t.low)), h("span", {}, cards.length ? words : batch.info ? `Prices from ${date(batch.info.prices)}${old ? ", over two weeks old" : ""}` : broken ? "" : performance.now() < SLOW ? "Loading the card list" : "Getting the latest prices ready. This takes a few seconds after a price update."),
     t.open ? h("button.quiet", { onclick: () => nextQuestion() }, `${t.open} to check`) : "");
   $("send").hidden = !cards.some(chosen);
 }
@@ -333,6 +333,8 @@ export function loaded(info) {
 }
 
 export function failed(message) {
+  broken = true;
+  drawTotals();
   $("stage").replaceChildren(h("div.empty", { role: "alert" }, h("p", {}, message), h("button", { onclick: () => location.reload() }, "Try again")));
 }
 

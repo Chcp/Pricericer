@@ -111,7 +111,11 @@ async function work() {
   busy = true;
   while (queue.length) {
     const file = queue.shift();
-    try { await read(file); } catch (e) { note(e.name === "InvalidStateError" ? `${file.name ?? "That file"} could not be opened as a photo.` : e.message); }
+    try { await read(file); } catch (e) {
+      if (e.name === "InvalidStateError") note(`${file.name ?? "That file"} could not be opened as a photo.`);
+      else if (batch.info) { view.show(batch.photos.at(-1) ?? null); note(e.message); }
+      else { queue.length = 0; view.failed(e.message); }                  // the card list did not load
+    }
   }
   busy = false;
   view.drawTotals();
@@ -241,10 +245,11 @@ export async function startAgain() {
 export async function load() {
   batch.info = await ask("load");
   view.loaded(batch.info);
-  const old = batch.cards.filter((c) => chosen(c) && c.made !== batch.info.made);
+  const old = batch.cards.filter((c) => chosen(c) && c.made !== batch.info.made), printings = old.flatMap((c) => (c.done ? [chosen(c)] : c.options));
   if (!old.length) return;
-  const now = await ask("again", { list: old.map(chosen) });
-  old.forEach((c, i) => { if (now[i]) c.options[c.pick] = now[i]; c.made = batch.info.made; keep(c); });
+  const now = await ask("again", { list: printings });
+  printings.forEach((o, i) => Object.assign(o, now[i]));
+  for (const c of old) { c.made = batch.info.made; keep(c); }
   view.draw();
 }
 
