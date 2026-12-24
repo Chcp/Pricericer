@@ -9,7 +9,7 @@ from tkinter import messagebox, ttk
 from pricer.gui import theme as th
 from pricer.gui.common import APP_TITLE
 from pricer.gui.queries import sku_lookup
-from pricer.gui.widgets import make_tree
+from pricer.gui.widgets import make_tree, place_over
 from pricer.match.engine import apply_review
 from pricer.report import review_rows
 
@@ -146,7 +146,7 @@ class SkuPicker(tk.Toplevel):
         super().__init__(app)
         self.app, self.game, self.on_pick = app, game, on_pick
         self.title("Choose printing")
-        self.geometry(f"{app.px(900)}x{app.px(500)}")
+        place_over(self, app, app.px(900), app.px(500))
         self.configure(bg=th.BG)
         self.transient(app)
         top = ttk.Frame(self, padding=(16, 14, 16, 6))

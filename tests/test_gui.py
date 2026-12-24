@@ -416,3 +416,66 @@ def test_a_failing_message_does_not_stop_the_queue(app, monkeypatch):
     with pytest.raises(TypeError):
         app._drain_queue()
     assert again == [app._drain_queue]
+
+
+def _windows(app, cls):
+    return [w for w in app.winfo_children() if isinstance(w, cls)]
+
+
+def _centre(w):
+    return w.winfo_rootx() + w.winfo_width() // 2, w.winfo_rooty() + w.winfo_height() // 2
+
+
+def _on_screen(w):
+    x, y = w.winfo_rootx(), w.winfo_rooty()
+    return 0 <= x and x + w.winfo_width() <= w.winfo_screenwidth() and 0 <= y and y + w.winfo_height() <= w.winfo_screenheight()
+
+
+def test_dialogs_open_over_pricer_and_stay_on_the_screen(app):
+    for w in _windows(app, list_tab.SalePostWindow):
+        w.destroy()
+    app.geometry("1200x760+300+200")
+    app.nb.select(1)
+    app.update()
+    if not app.winfo_viewable():
+        pytest.skip("window not mapped")
+    app.list_tab.priced = []
+    app.list_tab.sale_post()
+    app.update()
+    [post] = _windows(app, list_tab.SalePostWindow)
+    assert all(abs(a - b) <= 40 for a, b in zip(_centre(post), _centre(app)))      # over Pricer, not in a screen corner
+    post.destroy()
+    picker = review_tab.SkuPicker(app, "Truce (ROS219)", "fab", lambda _sku: None)
+    app.update()
+    assert all(abs(a - b) <= 40 for a, b in zip(_centre(picker), _centre(app)))
+    picker.destroy()
+    app.geometry("1200x760+1400+900")                                            # Pricer half off the screen
+    app.update()
+    app.list_tab.priced = []
+    app.list_tab.sale_post()
+    app.update()
+    [post] = _windows(app, list_tab.SalePostWindow)
+    assert _on_screen(post)
+    post.destroy()
+    app.geometry("1280x800+0+0")
+    app.nb.select(0)
+    app.update()
+
+
+def test_sale_post_twice_brings_the_same_post_forward(app):
+    for w in _windows(app, list_tab.SalePostWindow):
+        w.destroy()
+    app.list_tab.priced = []
+    app.list_tab.sale_post()
+    app.update()
+    [post] = _windows(app, list_tab.SalePostWindow)
+    post.t.insert("1.0", "Pick up in Perth")
+    app.list_tab.sale_post()
+    app.update()
+    assert _windows(app, list_tab.SalePostWindow) == [post] and post.text() == "Pick up in Perth"   # changes are kept
+    app.list_tab.priced = list(app.list_tab.priced)                                    # the list was priced again
+    app.list_tab.sale_post()
+    app.update()
+    [fresh] = _windows(app, list_tab.SalePostWindow)
+    assert fresh is not post and fresh.text() == ""
+    fresh.destroy()

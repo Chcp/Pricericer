@@ -16,6 +16,17 @@ def wrapping(label: ttk.Label) -> ttk.Label:
     return label
 
 
+def place_over(window: tk.Toplevel, parent: tk.Misc, width: int, height: int) -> None:
+    """Size a window and open it over the middle of another one, all of it on the screen."""
+    parent.update_idletasks()
+    scale = th.display_scale(parent)
+    room_w, room_h = parent.winfo_screenwidth() - round(16 * scale), parent.winfo_screenheight() - round(88 * scale)
+    width, height = min(width, room_w), min(height, room_h)
+    x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
+    y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
+    window.geometry(f"{width}x{height}+{max(0, min(x, room_w - width))}+{max(0, min(y, room_h - height))}")
+
+
 def panel(parent, title: str, **pack) -> ttk.Frame:
     """A titled box. Returns the frame to put things in."""
     outer = ttk.Frame(parent, style="Panel.TFrame", padding=(14, 10, 14, 12))

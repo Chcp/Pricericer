@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 from pricer import cardlist
 from pricer.gui import theme as th
 from pricer.gui.common import APP_TITLE
-from pricer.gui.widgets import make_tree, text_box, wrapping
+from pricer.gui.widgets import make_tree, place_over, text_box, wrapping
 from pricer.salepost import sale_post
 from pricer.search import CONDITION_LABEL
 
@@ -79,6 +79,8 @@ class ListTab(ttk.Frame):
         self.tree = make_tree(app, table, "list", cols, heads, widths, numeric=("qty", "num", "ask", "bid", "share"))
         self.tree.bind("<Double-1>", self.to_search, add="+")
         self.priced: list = []
+        self.post_window: SalePostWindow | None = None
+        self.post_lines: list | None = None               # the priced list that window was made from
 
     def _text_panel(self, parent, column: int, title: str) -> tk.Text:
         outer = ttk.Frame(parent, style="Panel.TFrame", padding=(14, 10, 14, 12))
@@ -187,7 +189,14 @@ class ListTab(ttk.Frame):
         self.info.set("Copied. Paste it into Excel or Google Sheets, or back into this screen later.")
 
     def sale_post(self) -> None:
-        SalePostWindow(self.app, sale_post(self.priced))
+        """Open the sale post of the priced list, or bring it forward if it is open already."""
+        w = self.post_window
+        if w is not None and w.winfo_exists():
+            if self.post_lines is self.priced:
+                w.bring_forward()                         # with whatever was changed in it
+                return
+            w.destroy()
+        self.post_window, self.post_lines = SalePostWindow(self.app, sale_post(self.priced)), self.priced
 
     def save(self) -> None:
         p = filedialog.asksaveasfilename(parent=self.app, title="Save the priced list",
@@ -211,7 +220,7 @@ class SalePostWindow(tk.Toplevel):
         super().__init__(app)
         self.app = app
         self.title("Sale post")
-        self.geometry(f"{app.px(760)}x{app.px(640)}")
+        place_over(self, app, app.px(760), app.px(640))
         self.configure(bg=th.BG)
         self.transient(app)
         top = ttk.Frame(self, padding=(16, 14, 16, 0))
@@ -239,6 +248,11 @@ class SalePostWindow(tk.Toplevel):
         self.t.edit_reset()                               # Ctrl+Z stops at the finished post, not at an empty box
         self.t.focus_set()
         th.dark_title_bar(self)
+
+    def bring_forward(self) -> None:
+        self.deiconify()
+        self.lift()
+        self.t.focus_set()
 
     def text(self) -> str:
         return self.t.get("1.0", "end").strip()
