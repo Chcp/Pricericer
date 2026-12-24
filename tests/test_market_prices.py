@@ -258,3 +258,23 @@ def test_the_listing_with_the_printings_own_art_and_name_is_kept(cards):
                                            price(220, 41.0, "Rainbow Foil")]
     read(cards, more)
     assert usd(cards, "truce") == {"fab:p3a": (35.67, None, "USD"), "fab:p3c": (60.0, None, "USD")}
+
+
+@pytest.mark.parametrize("title,number,same", [
+    ("Spinal Crush (Red)", "WTR044", True),
+    ("Spinal Crush", "XTR044", True),                     # another set code for the same deck
+    ("Spinal Crash", "XTR044", False),                    # ... but only with the very same name
+    ("Spinal Crush (Red)", "WTR045", False),              # the neighbouring card
+    ("Spinal Crush (Yellow) - WTR044", "WTR043", True),   # the title has the right number
+    ("Spinal Crush - WTR 044", "WTR044", True),
+    ("Spinal", "WTR044", True), ("Spinal Crush, Breaker of Backs", "WTR044", True),
+    ("Spinal Crush // Bravo", "WTR044 // WTR038", True),
+    ("Prism, Advent of Thrones", "WTR044", False),
+])
+def test_when_a_product_id_is_believed(cards, title, number, same):
+    from pricer.match.catalogue import Catalogue
+    from pricer.match.fab import FabMatcher
+
+    res = FabMatcher(Catalogue(cards, "fab")).match(title, raw_finish="Unlimited Edition Rainbow Foil", raw_collector_number=number,
+                                                    tcgplayer_id="100")
+    assert (res.method == "tcgplayer_id") is same, res

@@ -64,13 +64,17 @@ def clean_name(title: str) -> str:
     return re.sub(r"\s+", " ", t).strip(" -")
 
 
-def _same_card(p, listed_number: str | None, faces: set[str]) -> bool:
+def _same_card(p, listed_number: str | None, title: str, faces: set[str]) -> bool:
     """Do the listing's own number and name agree with the printing? The catalogue has a few product ids on the wrong card."""
-    numbers = CARD_ID.findall((listed_number or "").upper())
-    if numbers and (p.collector_number or "").upper() not in numbers:
-        return False
     names = {p.name_norm, *p.name_norm.split(" // ")}
-    return any(difflib.SequenceMatcher(None, a, b).ratio() >= 0.85 for a in faces for b in names)
+    faces = faces | {norm_name(re.sub(r"\s+-\s+[A-Z]{3} ?\d{3}$", "", title))}               # "... - FAB 163"
+    own = (p.collector_number or "").upper()
+    numbers = CARD_ID.findall(f"{listed_number or ''} {title}".upper())
+    if numbers and own not in numbers:
+        # TCGplayer has another set code for some starter decks: ARA005 for AUA005
+        return bool(faces & names) and own[-3:] in {n[-3:] for n in numbers}
+    return any(difflib.SequenceMatcher(None, a, b).ratio() >= 0.85 or a.startswith(b + " ") or b.startswith(a + " ")
+               for a in faces if a for b in names)                                          # "Vynnset" for "Vynnset, Iron Maiden"
 
 
 class FabMatcher:
@@ -108,7 +112,7 @@ class FabMatcher:
         faces = {norm_name(f) for f in re.split(r"\s*//\s*", card_name or clean_name(raw_title))} | {name_norm}
         faces.add(norm_name(re.sub(r"[()]", " ", raw_title)))       # a card called "Deep Blue" is not a blue "Deep"
         exact = self._by_tcgplayer(tcgplayer_id, finish, info) if tcgplayer_id else None
-        if exact and _same_card(exact, raw_collector_number, faces):
+        if exact and _same_card(exact, raw_collector_number, raw_title, faces):
             return MatchResult(exact.printing_id, finish, "tcgplayer_id", 0.99, "", 1)
         if cands and name_norm and not any(faces & {p.name_norm, *p.name_norm.split(" // ")} for p in cands):
             reason = f"name differs from catalogue ({cands[0].name})"
