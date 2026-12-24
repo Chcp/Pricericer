@@ -20,11 +20,11 @@ PITCHES = {1: (178, 22, 26), 2: (253, 237, 4), 3: (2, 147, 218)}
 WEB = Path(engine.__file__).parent / "web"
 
 
-def draw(seed: int, lines: list[str], y: float = 0.9395, pitch: int = 0) -> Image.Image:
+def draw(seed: int, lines: list[str], y: float = 0.9395, pitch: int = 0, border=(18, 18, 20)) -> Image.Image:
     """A card with a picture of its own and its small print at the bottom left. pitch: 1 to 3 pips and a strip in their colour."""
     rng = random.Random(seed)
     tint = [rng.randint(60, 235) for _ in range(3)]
-    im = Image.new("RGB", (W, H), (18, 18, 20))
+    im = Image.new("RGB", (W, H), border)
     d = ImageDraw.Draw(im)
     d.rounded_rectangle((34, 34, W - 34, H - 82), 18, tuple(tint))
     if pitch:

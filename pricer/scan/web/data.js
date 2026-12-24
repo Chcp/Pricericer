@@ -28,7 +28,7 @@ export class Catalogue {
     this.names = get("names");
     this.plain = this.names.map(plainName);
     this.numbers = get("number");
-    for (const k of ["name", "set", "art", "line", "finishes", "edition", "variant", "rarity", "pitch", "total", "code", "low", "next", "bid", "stores"]) this[k] = get(k);
+    for (const k of ["name", "set", "art", "line", "finishes", "edition", "variant", "rarity", "top", "total", "code", "low", "next", "bid", "stores"]) this[k] = get(k);
     this.fresh = get("fresh");                                            // fingerprints of cards newer than the fingerprint file
     this.size = this.name.length;
     this.first = new Uint32Array(this.size + 1);                          // where a printing's prices start: one place per finish
@@ -68,7 +68,7 @@ export class Catalogue {
     for (const f of this.finishesOf(p)) prices[f] = this.price(p, f);
     return {
       p, game: s.game, name: this.names[this.name[p]], set: s.code, setName: s.name, year: s.year, number: this.numbers[p],
-      colour: this.head.colours[this.pitch[p]], edition: this.head.editions[this.edition[p]], variant: this.head.variants[this.variant[p]], finishes: this.finishesOf(p), prices,
+      colour: this.head.colours[this.top[p]], edition: this.head.editions[this.edition[p]], variant: this.head.variants[this.variant[p]], finishes: this.finishesOf(p), prices,
       label: [this.head.editionNames[this.edition[p]], this.head.variantNames[this.variant[p]]].filter(Boolean).join(", "),
     };
   }

@@ -153,8 +153,8 @@ class Catalogue:
         kinds = {"B": np.uint8, "H": np.uint16, "I": np.uint32, "i": np.int32, "b": np.int8}
         num = {k: np.frombuffer(v, kinds[v.format]) for k, v in col.items() if isinstance(v, memoryview)}
         self.names, self.numbers = col["names"], col["number"]
-        self.name, self.set, self.line, self.total, self.code, self.edition, self.variant, self.rarity, self.pitch, \
-            self.finishes = (num[k] for k in ("name", "set", "line", "total", "code", "edition", "variant", "rarity", "pitch",
+        self.name, self.set, self.line, self.total, self.code, self.edition, self.variant, self.rarity, self.top, \
+            self.finishes = (num[k] for k in ("name", "set", "line", "total", "code", "edition", "variant", "rarity", "top",
                                               "finishes"))
         self.low, self.stores, self.fresh = num["low"], num["stores"], num["fresh"]
         self.first = np.concatenate([[0], np.cumsum(np.unpackbits(self.finishes[:, None], axis=1).sum(1, dtype=np.int64))])
@@ -326,7 +326,7 @@ def print_texts(cat: Catalogue, p: int) -> Texts:
 
 CARD, LEAD, SAFE, SURE = 3, 0.12, 0.15, 0.2
 ALIKE, PICTURE, CLEAR, BLUR, READ, READ_LEAD, COMMON, UNREAD = 0.3, 12, 1, 1.25, 1.5, 3, 1, -6
-STRIP, OUT = 0.55, -4.5
+TOP, OUT = 0.55, -4.5
 TELLING, LETTERS, LEGIBLE = {1, 4}, 3, 4 * 88
 REPRINT, AGAIN, COVERED = 0.5, re.compile(r"-|[psz★†]$"), 0.3
 CORNERS = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float)
@@ -511,10 +511,15 @@ class Scanner:
                 out.append(Way(r, near, names[0], near[0][1], near[0][1] - other))
         return sorted(out, key=lambda w: -w.like)
 
-    def strip(self, pics, q) -> list[float]:
-        """For every pitch (none, red, yellow, blue) how much the strip along the top of the card speaks against it."""
-        d = self.nets.run("pitch", _whitened(cut(pics, q, 40, 32, (0, -0.03, 1, 0.15)))).ravel()
-        return [0, *((d - d.max()) * STRIP).tolist()]
+    def top(self, pics, q, looks: set[int]) -> list[float]:
+        """What the top of the card says against every look its printings have (pack.py)."""
+        out, first = [0.0] * 6, 1 if looks & {1, 2, 3} else 4
+        if len(looks) > 1:
+            net = "pitch" if first == 1 else "border"
+            d = self.nets.run(net, _whitened(cut(pics, q, 40, 32, (0, -0.03, 1, 0.15)))).ravel().tolist()
+            best = max(v for i, v in enumerate(d, first) if i in looks)
+            out[first:first + len(d)] = [min(v - best, 0) * TOP for v in d]
+        return out
 
     def printing(self, pics, m: Way) -> tuple[list[Option], bool, bool]:
         """The printings the picture allows, best first, whether one of them is clear, and whether its small print was read."""
@@ -532,18 +537,18 @@ class Scanner:
             if o.p in fits:
                 f = fits[o.p] or Fit(UNREAD, 0)
                 o.score, o.foil, o.read = o.score + f.score, f.foil, f.score
-        strip = self.strip(pics, m.q) if len({cat.pitch[o.p] for o in options}) > 1 else [0] * 4
+        against = self.top(pics, m.q, {int(cat.top[o.p]) for o in options})
         for o in options:
-            o.score += strip[cat.pitch[o.p]]
+            o.score += against[cat.top[o.p]]
         options.sort(key=lambda o: -(o.score + COMMON * math.log2(1 + cat.sellers(o.p))))
         top = options[0]
 
-        def out(o: Option) -> bool:                              # by its strip, unless its small print says otherwise
-            return strip[cat.pitch[o.p]] <= OUT and o.read < top.read + READ_LEAD
+        def out(o: Option) -> bool:                              # by its top, unless its small print says otherwise
+            return against[cat.top[o.p]] <= OUT and o.read < top.read + READ_LEAD
 
         other = max((o.score for o in options if number(o) != number(top) and not out(o)), default=None)
         clear = other is None or top.score - other >= CLEAR + BLUR * max(0, -top.read)
-        return options, clear and strip[cat.pitch[top.p]] > OUT, top.read >= READ
+        return options, clear and against[cat.top[top.p]] > OUT, top.read >= READ
 
     def by_number(self, pics, ways: list[Way]) -> tuple[np.ndarray, list[Option]] | None:
         """For a picture spoiled by glare: the look-alike whose small print is there letter for letter, if there is one."""

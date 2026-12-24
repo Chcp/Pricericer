@@ -88,7 +88,7 @@ def test_price_file_merges_finishes_and_follows_the_price_rules(shop):
 
 def test_price_file_knows_the_pitch(shop):
     head, col = blob.load(pack.build(shop)[0])
-    colours = {(col["names"][n], head["colours"][c]) for n, c in zip(col["name"], col["pitch"])}
+    colours = {(col["names"][n], head["colours"][c]) for n, c in zip(col["name"], col["top"])}
     assert {("Spinal Crush", "red"), ("Truce", "blue"), ("Briar, Warden of Thorns", ""), ("Cavern of Souls", "")} <= colours
 
 

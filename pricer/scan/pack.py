@@ -25,25 +25,26 @@ FINISHES = ("nonfoil", "foil", "etched", "standard", "rainbow", "cold", "gold_co
 RARITIES = " CURMSTFLPVB"                                                                  # the letters printed on cards
 LETTER = {"common": "C", "uncommon": "U", "rare": "R", "mythic": "M", "majestic": "M", "special": "S", "bonus": "S",
           "super_rare": "S", "token": "T", "fabled": "F", "legendary": "L", "promo": "P", "marvel": "V", "basic": "B"}
-PITCH = {p: i for i, p in enumerate(PITCH_COLOURS, 1)}         # the coloured strip along the top of a card: 0 is none
+PITCH = {p: i for i, p in enumerate(PITCH_COLOURS, 1)}         # what the top of a card tells: its strip (0 is none)
+WHITE, OTHER = 4, 5                                            # or its border
 NO_PICTURE, NEW_CARD = -1, 1                                   # a card newer than the picture list has the current layout
 
 
 @lru_cache(maxsize=1)
-def pictures() -> tuple[int, dict[tuple[str, str, str], tuple[int, int, int, str]]]:
-    """How many fingerprints there are, and for every known printing its (fingerprint, line, total, printed set code).
+def pictures() -> tuple[int, dict[tuple[str, str, str], tuple[int, int, int, str, bool]]]:
+    """How many fingerprints there are, and every known printing's (fingerprint, line, total, printed set code, white border).
 
     Magic printings are found by set and number, Flesh and Blood ones by the name of their picture file. A blank cell in
     the file repeats the one above it, "+" is the next fingerprint and "-" stands for no set.
     """
-    out, last, top = {}, ["", "", "0", "0", ""], -1
+    out, last, top = {}, ["", "", "0", "0", "", "0"], -1
     with resources.files("pricer.scan").joinpath("data/pictures.tsv.gz").open("rb") as fh:
         for row in gzip.decompress(fh.read()).decode("utf-8").splitlines():
-            game, set_code, number, art, line, total, code = row.split("\t")
-            last = [game or last[0], set_code or last[1], line or last[2], total or last[3], code or last[4]]
+            game, set_code, number, art, *rest = row.split("\t")
+            last = [new or old for new, old in zip((game, set_code, *rest), last)]
             if art == "+":
                 top += 1
-            out[last[0], last[1], number] = (top if art == "+" else int(art), int(last[2]), int(last[3]), last[4])
+            out[last[0], last[1], number] = (top if art == "+" else int(art), int(last[2]), int(last[3]), last[4], last[5] == "1")
     return top + 1, out
 
 
@@ -86,7 +87,7 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
     names, codes, editions, variants = _Index(), _Index(), _Index(), _Index()
     heads: list[dict] = []
     col = {k: array(t) for k, t in (("name", "I"), ("set", "H"), ("art", "i"), ("line", "B"), ("finishes", "B"), ("edition", "B"),
-                                    ("variant", "H"), ("rarity", "B"), ("pitch", "B"), ("total", "H"), ("code", "H"),
+                                    ("variant", "H"), ("rarity", "B"), ("top", "B"), ("total", "H"), ("code", "H"),
                                     ("low", "I"), ("next", "I"), ("bid", "I"), ("stores", "B"))}
     numbers: list[str] = []
     for card in _printings(con):
@@ -97,9 +98,10 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
             heads.append({"game": game, "code": set_code, "name": s["name"] if s else set_code.upper(),
                           "year": int(s["year"] or 0) if s else 0, "start": len(numbers)})
         parent = sets[game, set_code]["parent_code"] if (game, set_code) in sets else None
-        new = (NO_PICTURE, NEW_CARD if game == "mtg" else 4, 0, parent if parent and set_code.startswith("p") else set_code)
+        new = (NO_PICTURE, NEW_CARD if game == "mtg" else 4, 0, parent if parent and set_code.startswith("p") else set_code,
+               False)
         keys = [(game, set_code, number)] if game == "mtg" else [(game, "-", picture_name(r["image_url"])) for r in card]
-        art, line, total, code = next((known[k] for k in keys if k in known), new)
+        art, line, total, code, white = next((known[k] for k in keys if k in known), new)
         if art < 0:
             art = next((order[k] for k in keys if k in order), NO_PICTURE)
             if art < 0 and first["image_url"]:
@@ -113,7 +115,8 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
                            ("finishes", sum(1 << i for i in by_finish)), ("edition", editions[first["edition"] or ""]),
                            ("variant", variants[first["variant_tags"]]),
                            ("rarity", RARITIES.index(LETTER.get(first["rarity"], " "))),
-                           ("pitch", PITCH.get(first["pitch"], 0)), ("total", total), ("code", codes[code or set_code])):
+                           ("top", PITCH.get(first["pitch"], 0) if game == "fab" else WHITE if white else OTHER),
+                           ("total", total), ("code", codes[code or set_code])):
             col[key].append(value)
         for i in sorted(by_finish):
             for key, value in zip(("low", "next", "bid", "stores"), prices.get(by_finish[i], (0, 0, 0, 0))):
@@ -124,7 +127,7 @@ def build(con: sqlite3.Connection, fresh: dict[tuple[str, str, str], bytes] | No
             "arts": arts + len(fresh), "unseen": len(unseen), "sets": heads,
             "codes": codes.items, "editions": editions.items, "editionNames": [EDITIONS.get(e, "") for e in editions.items],
             "variants": variants.items, "variantNames": [variant_label(v, "") for v in variants.items],
-            "colours": ["", *PITCH_COLOURS.values()]}
+            "colours": ["", *PITCH_COLOURS.values(), "", ""]}
     prints = array("b", b"".join(fresh.values()))
     return blob.dump(head, {"names": names.items, "number": numbers, "fresh": prints, **col}), unseen
 

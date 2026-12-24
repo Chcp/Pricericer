@@ -21,6 +21,8 @@ NAMES = {(s, n): name for name, s, n, _ in CARDS}
 PAGE = [("xaa", "12"), ("xaa", "87"), ("xbb", "233"), ("xaa", "201"), ("xbb", "56"), ("xbb", "301")]
 # the same Flesh and Blood card in three pitches: one picture, another number, and a strip in another colour
 PITCHES = {"XCC001": 1, "XCC002": 2, "XCC003": 3}
+# an old card without a number, once with a black border and once with a white one
+BORDERS = {"xaa": (18, 18, 20), "xbb": (236, 234, 228)}
 
 
 def picture(key, mark="•"):
@@ -31,8 +33,10 @@ def picture(key, mark="•"):
 @pytest.fixture(scope="module")
 def shelf(tmp_path_factory):
     """A database with the made-up cards, the fingerprints of their pictures and its price file."""
-    tmp = tmp_path_factory.mktemp("scan")
-    (tmp / "cards.json").write_text("[\n" + ",\n".join(json.dumps(card(n, s, k, set_name=f"Test set {s}")) for n, s, k, _ in CARDS) + "\n]\n",
+    tmp, (arts, known) = tmp_path_factory.mktemp("scan"), pack.pictures()
+    old = {("mtg", s, "300"): (pack.NO_PICTURE, 0, 0, s, s == "xbb") for s in BORDERS}
+    (tmp / "cards.json").write_text("[\n" + ",\n".join(json.dumps(card(n, s, k, set_name=f"Test set {s}")) for n, s, k in
+                                                [c[:3] for c in CARDS] + [("Gull Harbour", s, "300") for s in BORDERS]) + "\n]\n",
                                     encoding="utf-8")
     con = db.connect(tmp / "test.db")
     scryfall.load_cards(con, tmp / "cards.json")
@@ -45,7 +49,10 @@ def shelf(tmp_path_factory):
     con.commit()
     fresh = {("mtg", s, n): engine.print_of(np.asarray(scan_cards.draw(art, []))) for _, s, n, art in CARDS}
     fresh |= {("fab", "-", n): engine.print_of(np.asarray(scan_cards.draw(7, [], pitch=c))) for n, c in PITCHES.items()}
-    yield tmp / "test.db", fresh, pack.build(con, fresh)[0]
+    fresh |= {("mtg", s, "300"): engine.print_of(np.asarray(scan_cards.draw(8, [], border=c))) for s, c in BORDERS.items()}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pack, "pictures", lambda: (arts, known | old))
+        yield tmp / "test.db", fresh, pack.build(con, fresh)[0]
     con.close()
 
 
@@ -83,6 +90,11 @@ def test_the_colour_of_the_strip_tells_the_pitch(scanner):
     assert [c.state for c in found] == ["sure"] * 3                 # although nothing is printed on them
 
 
+def test_a_white_border_tells_an_old_reprint(scanner):
+    found = scanner.scan(scan_cards.photo([scan_cards.draw(8, [], border=c) for c in BORDERS.values()], 2))
+    assert said(scanner, found) == [((s, "300"), "sure", 1, i) for i, s in enumerate(BORDERS, 1)]
+
+
 def test_nothing_on_an_empty_table(scanner):
     assert scanner.scan(scan_cards.photo([], 2)[:900]) == []
 
@@ -90,6 +102,7 @@ def test_nothing_on_an_empty_table(scanner):
 @pytest.mark.parametrize("dense", [8, 4.5])
 def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense):
     cards = [picture(k, "★") for k in PAGE] + [scan_cards.draw(7, [n], pitch=c) for n, c in PITCHES.items()]
+    cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()]
     photo = scan_cards.photo(cards, 3, dense=dense, seed=2)
     browser = scan_cards.in_the_browser(photo, shelf[2], tmp_path)
     if browser is None:

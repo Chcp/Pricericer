@@ -12,7 +12,7 @@ const CLEAR = 1, BLUR = 1.25;                                             // how
 const READ = 1.5, READ_LEAD = 3;                                          // small print that names a card by itself: read letter for letter, and far ahead
 const COMMON = 1;                                                         // what twice as many stores selling a printing is worth when the small print leaves a doubt
 const UNREAD = -6;                                                        // what a printing without a number scores where others have one
-const STRIP = 0.55, OUT = -4.5;                                           // what the colour of the strip weighs against the small print, and when it rules a printing out
+const TOP = 0.55, OUT = -4.5;                                             // what the look of the top weighs against the small print, and when it rules a printing out
 const TELLING = new Set([1, 4]), LETTERS = 3;                             // the kinds of small print long enough for that, and the letters that must be seen to try
 const LEGIBLE = 4 * 88;                                                   // pixels a card must be tall for its small print to be read at all
 
@@ -156,10 +156,13 @@ export class Scanner {
     return out.sort((a, b) => b.like - a.like);
   }
 
-  /** For every pitch (none, red, yellow, blue) how much the strip along the top of the card speaks against it. */
-  strip(pics, q) {
-    const { d } = this.nets.run("pitch", { c: 3, h: 32, w: 40, d: whitened(cut(pics, q, 40, 32, [0, -0.03, 1, 0.15])) }), top = Math.max(...d);
-    return [0, ...Array.from(d, (v) => (v - top) * STRIP)];
+  /** What the top of the card says against every look its printings have (pack.py): a red, yellow or blue strip, a white or another border. */
+  top(pics, q, looks) {
+    const out = [0, 0, 0, 0, 0, 0], first = looks.has(1) || looks.has(2) || looks.has(3) ? 1 : 4;
+    if (looks.size < 2) return out;
+    const { d } = this.nets.run(first === 1 ? "pitch" : "border", { c: 3, h: 32, w: 40, d: whitened(cut(pics, q, 40, 32, [0, -0.03, 1, 0.15])) }), best = Math.max(...d.filter((_, i) => looks.has(first + i)));
+    d.forEach((v, i) => { out[first + i] = Math.min(v - best, 0) * TOP; });
+    return out;
   }
 
   /** The printings the picture allows, best first, whether one of them is clear, and whether its small print was read. */
@@ -169,7 +172,7 @@ export class Scanner {
     const number = (o) => cat.numbers[o.p].replace(/[psz★†]+$/, "").replace(/^.*-/, "") + " " + cat.code[o.p] + " " + cat.edition[o.p];
     const several = new Set(options.map(number)).size > 1, fits = several || cat.line[options[0].p] === 1 || m.lead < SAFE ? this.reader.compare(pics, m.q, cat, options.map((o) => o.p)) : new Map();
     for (const o of options) { const f = fits.get(o.p); if (f) { o.score += f.score; o.foil = f.foil; o.read = f.score; } else if (f === null) { o.score += UNREAD; o.read = UNREAD; } }
-    const strip = new Set(options.map((o) => cat.pitch[o.p])).size > 1 ? this.strip(pics, m.q) : [0, 0, 0, 0], against = (o) => strip[cat.pitch[o.p]];
+    const top = this.top(pics, m.q, new Set(options.map((o) => cat.top[o.p]))), against = (o) => top[cat.top[o.p]];
     for (const o of options) o.score += against(o);
     const rank = new Map(options.map((o) => [o, o.score + COMMON * Math.log2(1 + cat.sellers(o.p))]));
     options.sort((a, b) => rank.get(b) - rank.get(a));                    // small print nobody can read: the printing most stores sell goes first, and the page asks
