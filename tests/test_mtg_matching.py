@@ -59,6 +59,11 @@ def test_gameology_style(con, matcher, card, variant, number_raw, finish, expect
     assert number_of(con, res) == expect
 
 
+def test_number_written_into_the_title(con, matcher):
+    assert number_of(con, matcher.match("Stensia Uprising #350", None, "Innistrad: Crimson Vow", "nonfoil")) == "350"
+    assert number_of(con, matcher.match("Stensia Uprising", None, "Innistrad: Crimson Vow", "nonfoil")) == "180"
+
+
 def test_foil_etched_variant_sets_finish(matcher):
     res = matcher.match("Sol Ring", "CMM", "Commander Masters", "Foil", raw_variant="Foil Etched")
     assert res.finish == "etched"

@@ -7,6 +7,7 @@ import pytest
 
 from pricer.catalog import scryfall
 from pricer.match.engine import match_listings
+from pricer.match.variants import normalize_collector_number
 from pricer.scrape import slow
 from pricer.scrape.shopify import Client, CollectionGone, StoreError
 from pricer.search import search
@@ -99,6 +100,9 @@ def test_mtg_mate_card():
     assert (item.raw_set_code, item.raw_collector_number, item.raw_finish) == ("NEO", "319", "Foil")
     assert (item.prices[0].price, item.prices[0].qty, item.prices[0].condition) == (0.8, 4, "NM")
     assert item.url == "https://www.mtgmate.com.au/cards/Akki_Ronin/NEO/319:foil"
+    star = slow._mate_card(MATE, "40k", mate_card("u3", "Sol Ring", 900, 1, "/cards/Sol_Ring/40K/249%E2%98%85:foil", "Foil"))
+    assert star.raw_collector_number == "249★" and star.url.endswith("/249%E2%98%85:foil")
+    assert normalize_collector_number("249%E2%98%85") == "249★"        # as stored by the first read
     assert slow._mate_card(MATE, "neo", mate_card("u2", "Aether Vial", 700, 0, "/cards/Aether_Vial/DST/91")) is None
 
 

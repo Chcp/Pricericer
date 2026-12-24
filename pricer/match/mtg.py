@@ -77,6 +77,10 @@ class MtgMatcher:
     def match(self, raw_title: str, raw_set_code: str | None, raw_set: str | None, raw_finish: str | None,
               raw_variant: str | None = None, raw_collector_number: str | None = None,
               raw_multiverse_id: str | None = None) -> MatchResult:
+        m = re.search(r"\s+#(\d+[a-z]?)(?=\s|$)", raw_title, re.I)     # MagicCards.com.au: "Plains #262"
+        if m:
+            raw_title = raw_title[:m.start()] + raw_title[m.end():]
+            raw_collector_number = raw_collector_number or m.group(1)
         title, title_tags = clean_title(raw_title, raw_set_code)
         name, paren = split_name_and_paren(title)
         pv = parse_variant_text(paren)

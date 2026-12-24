@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Callable, Iterable
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from pricer import db
 from pricer.importers.common import ImportWriter, Price, RawListing
@@ -72,12 +72,12 @@ def _mate_card(store: SlowStore, code: str, c: dict) -> RawListing | None:
     if stock <= 0 or cents <= 0:
         return None
     path = c.get("link_path") or ""                              # /cards/Akki_Ronin/NEO/319:foil
-    number = path.rsplit("/", 1)[-1].split(":")[0] if path.count("/") >= 4 else None
+    number = unquote(path.rsplit("/", 1)[-1]).split(":")[0] if path.count("/") >= 4 else None
     return RawListing(
         site_key=f"{PREFIX}{code}|{c['uuid']}", raw_title=c["name"], raw_set=c.get("set_name"),
         raw_set_code=(c.get("set_code") or code).upper(), raw_collector_number=number or None,
         raw_finish=c.get("finish"), raw_rarity=c.get("rarity"), site_product_id=c["uuid"],
-        url=store.url + quote(path, safe="/:,'") if path else None,
+        url=store.url + quote(path, safe="/:,'%") if path else None,
         prices=[Price("sell", cents / 100, stock)])              # one grade only: minor wear at most
 
 
