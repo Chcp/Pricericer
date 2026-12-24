@@ -116,6 +116,21 @@ def cmd_search(args) -> int:
     return 0
 
 
+def cmd_list(args) -> int:
+    from pricer import cardlist
+
+    text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8-sig")
+    cards = cardlist.parse(text)
+    con = _con(args)
+    lines = cardlist.price_list(con, cards, any_printing=args.any_printing)
+    con.close()
+    print(cardlist.summary_text(cards.format, lines))
+    if args.out:
+        cardlist.write_csv(lines, args.out)
+        print(f"\nSaved {args.out}")
+    return 0
+
+
 def cmd_stores(args) -> int:
     from pricer.stores import STORES
 
@@ -253,6 +268,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("query", nargs="+")
     s.add_argument("--game", choices=["mtg", "fab"])
     s.set_defaults(func=cmd_search)
+
+    li = sub.add_parser("list", help="price a card list: a Moxfield, Fabrary or Pricer list in a text or CSV file")
+    li.add_argument("file", help="the list, or - to read it from standard input")
+    li.add_argument("--out", help="also write every card with its prices to this CSV file")
+    li.add_argument("--any-printing", action="store_true", help="ignore set and number: the cheapest printing of each card")
+    li.set_defaults(func=cmd_list)
 
     st = sub.add_parser("stores", help="list the stores whose sale prices can be collected")
     st.set_defaults(func=cmd_stores)

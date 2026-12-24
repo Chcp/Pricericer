@@ -2,6 +2,7 @@
 
 import gc
 import queue
+import time
 
 import pytest
 
@@ -75,7 +76,7 @@ def test_app_search_empty_db(app):
     app.search_var.set("jace")
     app.do_search()
     assert "No matches" in app.search_info.get()
-    assert app.nb.index("end") == 3
+    assert app.nb.index("end") == 4
 
 
 def test_rematch_job_finishes(app):
@@ -192,3 +193,39 @@ def test_unattended_update_writes_a_log(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["Pricer.exe", "--update-stores"])
     assert gui.main() == 0
     assert "read 36 stores" in (tmp_path / "ws" / "reports" / "store_update.log").read_text(encoding="utf-8")
+
+
+def _pump(app, done, seconds=5):
+    end = time.time() + seconds
+    while not done() and time.time() < end:
+        app._drain_queue()
+        app.update()
+        time.sleep(0.01)
+    assert done()
+
+
+def test_card_list_screen(app, tmp_path, monkeypatch, fab_files):
+    con = db.connect(app.db_path)
+    fabcube.load(con, *fab_files)
+    con.close()
+    app.price_card_list()
+    assert "Paste a list" in app.list_info.get()
+    app.list_text.insert("1.0", "3x Truce (blue) (ROS219)\n1x Not A Card (red)")
+    app.price_card_list()
+    _pump(app, lambda: app.priced)
+    t = app.list_tree
+    rows = [(t.set(i, "qty"), t.set(i, "card"), t.set(i, "num"), t.set(i, "note")) for i in t.get_children()]
+    assert rows == [("3", "Truce", "ROS219", ""), ("1", "1x Not A Card (red)", "", "not recognised")]
+    assert "read as a FaB deck list" in app.list_summary.get("1.0", "end")
+    app.copy_card_list()
+    assert app.clipboard_get().startswith("Qty\tGame\tName")
+    out = tmp_path / "priced.csv"
+    monkeypatch.setattr(gui.filedialog, "asksaveasfilename", lambda **k: str(out))
+    app.save_card_list()
+    assert "Truce" in out.read_text(encoding="utf-8-sig")
+    monkeypatch.setattr("pricer.cardlist.price_list", lambda *a: 1 / 0)
+    app.price_card_list()
+    _pump(app, lambda: "not priced" in app.list_info.get())
+    assert str(app.list_button["state"]) == "normal"
+    app.clear_card_list()
+    assert app.priced == [] and "MOXFIELD" in app.list_summary.get("1.0", "end")

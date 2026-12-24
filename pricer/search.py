@@ -11,6 +11,11 @@ from pricer.util import norm_name
 CONDITION_LABEL = {"ANY": "ungraded"}
 
 
+def empty_offers() -> dict:
+    """The per-site parts of a result, before apply_offers fills them."""
+    return {"sites": {}, "conditions": {}, "site_names": {}, "urls": {}, "seen": {}}
+
+
 def search(con: sqlite3.Connection, query: str, game: str | None = None, limit: int = 30) -> list[dict]:
     """One dict per printing and finish with d["sites"][site_id][side] = (price, qty, currency).
 
@@ -43,7 +48,7 @@ def search(con: sqlite3.Connection, query: str, game: str | None = None, limit: 
         d = {
             "sku_id": r["sku_id"], "game": r["game"], "name": r["name"], "set": r["set_code"].upper(),
             "number": r["collector_number"], "tags": r["variant_tags"], "finish": r["finish"],
-            "multiverse": r["multiverse_ids"] or "", "sites": {}, "conditions": {}, "site_names": {},
+            "multiverse": r["multiverse_ids"] or "", **empty_offers(),
         }
         _add_offers(con, d)
         if d["sites"]:
@@ -54,15 +59,31 @@ def search(con: sqlite3.Connection, query: str, game: str | None = None, limit: 
 
 
 def _add_offers(con: sqlite3.Connection, d: dict) -> None:
-    rows = con.execute(
-        """SELECT l.site_id, s.name AS site_name, l.site_key, o.side, o.condition, o.price, o.qty, o.currency
-           FROM listing_match m JOIN listing l ON l.listing_id = m.listing_id JOIN site s ON s.site_id = l.site_id
-           JOIN observation o ON o.listing_id = l.listing_id
-           WHERE m.sku_id = ? AND +m.status = 'matched' AND (o.side = 'sell' OR o.condition = 'NM')
-             AND o.obs_id = (SELECT MAX(n.obs_id) FROM observation n WHERE n.listing_id = o.listing_id
-                             AND n.side = o.side AND n.condition = o.condition AND n.language = o.language)""",
-        (d["sku_id"],),
-    ).fetchall()
+    apply_offers(d, offer_rows(con, [d["sku_id"]]).get(d["sku_id"], []))
+
+
+def offer_rows(con: sqlite3.Connection, sku_ids: list[str]) -> dict[str, list[sqlite3.Row]]:
+    """Every store's latest price rows for each SKU that has any."""
+    out: dict[str, list[sqlite3.Row]] = {}
+    for i in range(0, len(sku_ids), 500):  # SQLite limits the number of parameters
+        part = sku_ids[i:i + 500]
+        for r in con.execute(
+            f"""SELECT m.sku_id, l.site_id, s.name AS site_name, l.site_key, l.url, o.side, o.condition, o.price, o.qty,
+                       o.currency, o.last_seen
+                FROM listing_match m JOIN listing l ON l.listing_id = m.listing_id JOIN site s ON s.site_id = l.site_id
+                JOIN observation o ON o.listing_id = l.listing_id
+                WHERE m.sku_id IN ({",".join("?" * len(part))}) AND +m.status = 'matched'
+                  AND (o.side = 'sell' OR o.condition = 'NM')
+                  AND o.obs_id = (SELECT MAX(n.obs_id) FROM observation n WHERE n.listing_id = o.listing_id
+                                  AND n.side = o.side AND n.condition = o.condition AND n.language = o.language)""",
+            part,
+        ):
+            out.setdefault(r["sku_id"], []).append(r)
+    return out
+
+
+def apply_offers(d: dict, rows: list[sqlite3.Row]) -> None:
+    """Reduce a SKU's price rows to one offer per site and side."""
     best_ask: dict[str, tuple] = {}
     for r in rows:
         site, offer = r["site_id"], (r["price"], r["qty"], r["currency"])
@@ -76,10 +97,17 @@ def _add_offers(con: sqlite3.Connection, d: dict) -> None:
                 continue
             best_ask[site] = rank
             d["conditions"][site] = r["condition"]
+            d["urls"][site] = r["url"]
         sides = d["sites"].setdefault(site, {})
         d["site_names"][site] = r["site_name"]
-        if r["side"] == "sell" or r["side"] not in sides or (is_live_bid(offer) and not is_live_bid(sides[r["side"]])):
-            sides[r["side"]] = offer  # two listings on one printing: show the one the store is really buying
+        d["seen"][site] = max(d["seen"].get(site, ""), r["last_seen"])
+        if r["side"] == "sell" or r["side"] not in sides or _better_bid(offer, sides[r["side"]]):
+            sides[r["side"]] = offer
+
+
+def _better_bid(new: tuple, old: tuple) -> bool:
+    """Two listings on one printing: show the one the store is really buying, and of two live ones the higher."""
+    return is_live_bid(new) and (not is_live_bid(old) or new[0] > old[0])
 
 
 def lowest_ask_sites(d: dict) -> list[str]:
