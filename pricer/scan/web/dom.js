@@ -27,12 +27,14 @@ export const icon = (name) => svg("svg", { class: `icon ${name}`, "aria-hidden":
 export function say(text) { $("say").textContent = text; }
 
 let hide = 0;
-/** A short note at the foot of the page, with at most one button. It stays while the pointer or the focus is on it. */
+/**
+ * A short note at the foot of the page, with at most one button. It stays while the pointer or the focus is on it.
+ * Without a note the box is empty but there: a screen reader only reads out what changes in a box it already knows.
+ */
 export function note(text, button = null, act = null) {
-  const box = $("note"), wait = (ms) => { hide = setTimeout(() => { if (box.matches(":hover, :focus-within")) wait(2000); else box.hidden = true; }, ms); };
+  const box = $("note"), wait = (ms) => { hide = setTimeout(() => { if (box.matches(":hover, :focus-within")) wait(2000); else box.replaceChildren(); }, ms); };
   clearTimeout(hide);
-  box.replaceChildren(h("span", {}, text), button ? h("button", { onclick: () => { box.hidden = true; act(); } }, button) : "");
-  box.hidden = false;
+  box.replaceChildren(h("span", {}, text), button ? h("button", { onclick: () => { box.replaceChildren(); act(); } }, button) : "");
   wait(button ? 9000 : 5000);
 }
 

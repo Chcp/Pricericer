@@ -169,6 +169,7 @@ footer { position: fixed; z-index: 3; inset: auto 0 0; display: flex; align-item
 #total button::after { content: ""; position: absolute; inset: -8px; }
 #take { display: flex; align-items: center; gap: .5rem; }
 #note { position: fixed; z-index: 4; inset: auto .75rem calc(var(--bar) + .75rem + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 1rem; max-width: 34rem; margin: auto; padding: .4rem .5rem .4rem 1rem; min-height: 56px; border: 1px solid var(--edge); border-radius: 10px; background: var(--raised); box-shadow: 0 12px 30px #000A; }
+#note:empty { opacity: 0; pointer-events: none; }
 #note span { flex: 1; }
 #note button { color: var(--accent); font-weight: 600; background: none; }
 
