@@ -229,3 +229,32 @@ def test_a_persons_choice_of_market_price_stays(cards):
     apply_review(cards, other, "fab:p1b")
     match_listings(cards, game="fab")
     assert usd(cards, "spinal crush")["fab:p1b"][0] == 40.0
+
+
+def test_a_product_id_on_the_wrong_card_is_not_followed(cards):
+    """The catalogue gave Tiara of Suspense (SUP272) the product id of Virtuoso Bodice (SUP273)."""
+    cards.execute("UPDATE printing SET tcgplayer_id = '100' WHERE collector_number = 'ROS219'")
+    cards.execute("UPDATE printing SET tcgplayer_id = '200' WHERE collector_number = 'WTR044'")
+    read(cards)
+    assert usd(cards, "spinal crush")["fab:p1b"][0] == 20.0 and usd(cards, "truce")["fab:p3a"][0] == 35.67
+
+
+def test_same_number_but_another_name_is_left_to_a_person(cards):
+    renamed = files()
+    renamed["/tcgplayer/62/1/products"]["results"][0]["name"] = "Prism, Advent of Thrones"
+    read(cards, renamed)
+    assert usd(cards, "spinal crush") == {}
+
+
+def test_the_listing_with_the_printings_own_art_and_name_is_kept(cards):
+    cards.execute("UPDATE printing SET tcgplayer_id = '220' WHERE printing_id = 'fab:p3c'")     # the plain product's id
+    cards.execute("UPDATE printing SET tcgplayer_id = '221' WHERE printing_id = 'fab:p3a'")     # a two-card token's id
+    cards.execute("DELETE FROM sku WHERE sku_id = 'fab:p3b'")
+    cards.execute("DELETE FROM printing WHERE printing_id = 'fab:p3b'")
+    more = files()
+    rosetta = "/tcgplayer/62/2/"
+    more[rosetta + "products"]["results"] += [product(220, "Truce (Blue)", "ROS219"), product(221, "Truce // Marked", "ROS219")]
+    more[rosetta + "prices"]["results"] = [price(200, 35.67), price(221, 2.0), price(201, 60.0, "Rainbow Foil"),
+                                           price(220, 41.0, "Rainbow Foil")]
+    read(cards, more)
+    assert usd(cards, "truce") == {"fab:p3a": (35.67, None, "USD"), "fab:p3c": (60.0, None, "USD")}

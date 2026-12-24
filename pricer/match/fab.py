@@ -64,6 +64,15 @@ def clean_name(title: str) -> str:
     return re.sub(r"\s+", " ", t).strip(" -")
 
 
+def _same_card(p, listed_number: str | None, faces: set[str]) -> bool:
+    """Do the listing's own number and name agree with the printing? The catalogue has a few product ids on the wrong card."""
+    numbers = CARD_ID.findall((listed_number or "").upper())
+    if numbers and (p.collector_number or "").upper() not in numbers:
+        return False
+    names = {p.name_norm, *p.name_norm.split(" // ")}
+    return any(difflib.SequenceMatcher(None, a, b).ratio() >= 0.85 for a in faces for b in names)
+
+
 class FabMatcher:
     def __init__(self, cat: Catalogue):
         self.cat = cat
@@ -86,8 +95,6 @@ class FabMatcher:
               tcgplayer_id: str | None = None) -> MatchResult:
         info = parse_text(raw_finish, raw_variant, raw_title)
         finish = info["finish"] or "standard"
-        if tcgplayer_id and (exact := self._by_tcgplayer(tcgplayer_id, finish, info)):
-            return MatchResult(exact.printing_id, finish, "tcgplayer_id", 0.99, "", 1)
         number = None
         for src in (raw_collector_number, raw_set_code, raw_title):
             m = CARD_ID.search((src or "").upper())
@@ -100,6 +107,9 @@ class FabMatcher:
         cands = self.cat.by_number.get(number.lower(), []) if number else []
         faces = {norm_name(f) for f in re.split(r"\s*//\s*", card_name or clean_name(raw_title))} | {name_norm}
         faces.add(norm_name(re.sub(r"[()]", " ", raw_title)))       # a card called "Deep Blue" is not a blue "Deep"
+        exact = self._by_tcgplayer(tcgplayer_id, finish, info) if tcgplayer_id else None
+        if exact and _same_card(exact, raw_collector_number, faces):
+            return MatchResult(exact.printing_id, finish, "tcgplayer_id", 0.99, "", 1)
         if cands and name_norm and not any(faces & {p.name_norm, *p.name_norm.split(" // ")} for p in cands):
             reason = f"name differs from catalogue ({cands[0].name})"
             conf = 0.75

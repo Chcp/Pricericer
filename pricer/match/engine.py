@@ -5,10 +5,10 @@ from __future__ import annotations
 import sqlite3
 
 from pricer.match.catalogue import Catalogue
-from pricer.match.fab import STRONG, FabMatcher, parse_text
+from pricer.match.fab import STRONG, FabMatcher, clean_name, parse_text
 from pricer.match.mtg import MtgMatcher
 from pricer.match.result import MatchResult
-from pricer.util import now_iso
+from pricer.util import norm_name, now_iso
 
 MATCHER_VERSION = "4"
 
@@ -104,10 +104,10 @@ def _one_market_price_each(con: sqlite3.Connection) -> int:
     """Two TCGplayer products cannot be one printing: keep the best match and send the others to review.
 
     Without this a cheap version hides a dear one, or the other way round. A person's choice comes first, then the
-    product id, then the title that names the same art as the printing, then the plainer title.
+    title that names the same art as the printing, then the one with just its name, then the product id.
     """
     rows = con.execute(
-        """SELECT m.listing_id, m.sku_id, m.method, m.confidence, m.reviewed, l.raw_title, p.variant_tags
+        """SELECT m.listing_id, m.sku_id, m.method, m.confidence, m.reviewed, l.raw_title, p.variant_tags, p.name_norm
            FROM listing l JOIN listing_match m ON m.listing_id = l.listing_id AND +m.status = 'matched'
            JOIN sku k ON k.sku_id = m.sku_id JOIN printing p ON p.printing_id = k.printing_id
            WHERE l.site_id = 'tcgplayer'""").fetchall()
@@ -118,8 +118,8 @@ def _one_market_price_each(con: sqlite3.Connection) -> int:
     for same in by_sku.values():
         def rank(r):
             other_art = (parse_text(r["raw_title"])["tags"] ^ set(r["variant_tags"].split())) & STRONG
-            return (not r["reviewed"], r["method"] != "tcgplayer_id", len(other_art), "//" in r["raw_title"],
-                    -r["confidence"], len(r["raw_title"]), r["listing_id"])
+            return (not r["reviewed"], len(other_art), norm_name(clean_name(r["raw_title"])) != r["name_norm"],
+                    r["method"] != "tcgplayer_id", -r["confidence"], len(r["raw_title"]), r["listing_id"])
         first, *rest = sorted(same, key=rank)
         losers += [(f"{first['raw_title']} fits this printing better", r["listing_id"]) for r in rest if not r["reviewed"]]
     con.executemany("UPDATE listing_match SET status = 'review', confidence = 0.5, reason = ? WHERE listing_id = ?", losers)
