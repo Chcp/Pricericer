@@ -18,3 +18,6 @@ reports/
 # store CSVs dropped in for the launcher
 inputs/*
 !inputs/README.txt
+
+# the scanner's own files are part of the app
+!/pricer/scan/data/

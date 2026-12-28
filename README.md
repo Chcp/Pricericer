@@ -7,6 +7,7 @@ store's sale prices and buylist bids against one card identity, so the same prin
 - Buylist bids from the MTG Mate and Gameology CSV exports, and the Good Games FaB sell-price sheet.
 - US market prices for FaB to compare them with (see [US market prices](#us-market-prices-fab)).
 - A pasted card list priced in one go, and turned into a sale post (see [Card lists](#card-lists)).
+- Cards photographed with a phone or webcam, named down to the printing and priced (see [Scanning cards](#scanning-cards)).
 
 Underneath are a SQLite database, the MTG catalogue from [Scryfall bulk data](https://scryfall.com/docs/api/bulk-data),
 the FaB catalogue from [fab-cube](https://github.com/the-fab-cube/flesh-and-blood-cards) plus the newest sets from the
@@ -17,12 +18,13 @@ built yet.
 
 ## Desktop app: Pricer.exe
 
-A self-contained Windows app (no Python needed to run it) with four tabs:
+A self-contained Windows app (no Python needed to run it) with five tabs:
 
 | Tab | What it does |
 | --- | --- |
 | Search | One line per printing and finish: the cheapest sale price, the best cash bid and how close the two are. Open a line to see every store's sale price, stock and bids. |
 | Card list | Paste a card list and get the lowest sale price and highest buylist price for every card (see [Card lists](#card-lists)). |
+| Scan | Photograph a binder page, cards on a table or one card, or type their numbers. The finished list opens in Card list (see [Scanning cards](#scanning-cards)). |
 | Update prices | Update the store prices, turn on the weekly run, import the buylist CSVs (chosen there or dropped in the inputs folder), refresh everything or re-match. Progress shows in the log. |
 | Review | The listings the matcher was unsure about: Accept suggestion, Choose printing (searches the catalogue) or No match. Select several rows with Ctrl/Shift. |
 
@@ -30,7 +32,7 @@ In a search, the card you named comes first, then names that start with those wo
 starts as one line (**Expand all** opens them), and at most 200 printings are shown. Double-click a store's line to open
 its page in the browser. Ctrl+C, or the right-click menu, copies the picked rows to paste into a sheet.
 
-Keys: Ctrl+F goes to the search box, Ctrl+1 to Ctrl+4 to a tab, and Ctrl+Enter prices the pasted list.
+Keys: Ctrl+F goes to the search box, Ctrl+1 to Ctrl+5 to a tab, and Ctrl+Enter prices the pasted list.
 
 **View > Scaling bar** shows a slider (75% to 200%) that resizes the whole interface; Ctrl +, Ctrl - and
 Ctrl 0 do the same from the keyboard. The size you choose is remembered.
@@ -51,7 +53,8 @@ powershell -ExecutionPolicy Bypass -File packaging\build_exe.ps1 -Shortcut
 ```
 
 This makes `dist\Pricer.exe` and, with `-Shortcut`, a Pricer shortcut on your Desktop. From source you can
-also run `py -m pricer.gui`.
+also run `py -m pricer.gui`. `packaging\check_exe.ps1` checks a new exe before it takes the place of the old one: it has to
+open, on an empty database of its own, and to carry the whole scan page.
 
 ## Card lists
 
@@ -96,6 +99,49 @@ TOTAL: 3 cards, $12.00
 
 The text can be changed before you copy it. Cards no store sells say "ask for price". Above the text it says which lines to
 check, such as those whose edition the list does not give: they are priced as the cheapest one.
+
+## Scanning cards
+
+There are three ways in, all on the **Scan** tab or the command line. Each ends in the same list, with every card tied to its
+exact printing.
+
+**The scan page.** **Scan on this PC** opens it in your browser: drop photos on it, paste one, choose them, or use the webcam,
+which adds each card you show it by itself. **Let my phone connect** shows a code for a phone on the same Wi-Fi; there the
+phone's own camera app takes the pictures. A photo can hold one card or fifty, in a binder, in sleeves or loose, any way up.
+
+- Every card gets a mark: a tick (sure), a question (which printing is it?) or a dash (not recognised). One tap answers a
+  question, and the same answer can be used for the other cards from that set. A stamped promo and a copy from The List carry
+  the number of the normal card, so Pricer also asks when those sell for quite another price, and says what to look for.
+- The lowest and next-lowest store prices stand beside each card, with a warning when the lowest is under half of the next.
+- **Selling**, **Buying** (what to offer, a share of the lowest price that you choose) and **Binder** (page and pocket of
+  every card) change what is shown, not what was scanned.
+- **Send to Pricer** opens the list in Card list. The cards stay on the page until you start a new batch, also when the
+  browser is closed. **Settings > Save as a file** gives the same list as a CSV.
+- Once loaded, the page works without the PC, prices and all. Away from home keep it open on the phone, and send the list when
+  you are back. If the phone's browser drops the page, it can only be opened again on your Wi-Fi.
+- For good results lay the cards flat, fill the frame and keep glare off the bottom left corner. The small print there tells
+  reprints and editions apart; when it cannot be read, Pricer asks. A foil can only be told from a sharp photo of a Magic card
+  (the star in its small print), so set the finish per photo or per card.
+- Where glare hides something, take a second photo of the same page from another side. The page notices the repeat, and
+  **Improve Photo 1** takes over the cards that the second photo shows better.
+
+**Typing.** `WTR043`, `mh3 123 f x2` or part of a name, then Enter. After that `124` is enough for the next card of the set.
+The scan page has the same box.
+
+**A folder of photos.** `pricer scan photos --out scanned.csv` names every card on every photo in a folder. It needs two
+packages (`py -m pip install -e ".[scan]"`). A card it is unsure of keeps its likeliest printing and a note with the others.
+
+How it works: nothing is sent to anyone. Photos are read on the device that shows the page, by five small recognisers that
+come with Pricer (0.4 MB) and fingerprints of 78,900 card pictures (5 MB). The picture proposes which card it is and the printed
+number decides which printing. The top of the card helps: its coloured strip tells the red, yellow and blue version of a Flesh
+and Blood card apart, and its border a white-bordered Magic reprint from the original. Magic cards from before mid-1998 carry no
+number: Pricer puts the printing with the likeliest colours first and asks. The page also gets the catalogue and the latest
+prices in one file (about 1.6 MB), made again after a price update. When a new set is in the catalogue, the page fetches its
+small pictures from Scryfall or Legend Story Studios once and learns them by itself.
+
+The page is only for you: its address holds a secret that changes each time Pricer starts, phones are let in only while the
+code is shown, and Pricer closes it when it closes. If the phone does not reach it, Windows treats your Wi-Fi as public: set
+it to Private under Settings > Network and internet, and allow Pricer in the firewall if Windows asks.
 
 ## Store sale prices
 
@@ -176,7 +222,7 @@ search on a line of their own called `TCGplayer (US market)`, below the stores: 
    py -m pip install -e .
    ```
 
-   No third-party packages are needed; `pricer` uses only the Python standard library.
+   No third-party packages are needed; `pricer` uses only the Python standard library (`pricer scan` is the exception).
 
 The database lives at `data\pricer.db` in this folder (set `PRICER_HOME` or pass `--db` to change it).
 Downloaded catalogues are cached next to it under `catalogue\`.
@@ -207,6 +253,7 @@ pricer import goodgames-fab goodgames_fab_sell.csv
 pricer match
 pricer report
 pricer list deck.txt --out priced.csv       # lowest sale and highest bid for every card on a list
+pricer scan photos --out scanned.csv        # every card on the photos in a folder, as such a list
 pricer search jace mind sculptor            # each site's latest NM buy and sell for matching cards
 ```
 
@@ -287,4 +334,5 @@ py -m pip install -e ".[dev]"
 py -m pytest
 ```
 
-GitHub Actions runs the tests on Windows and Ubuntu, and a lint check (`ruff check`).
+GitHub Actions runs the tests on Windows and Ubuntu, and a lint check (`ruff check`). With Node.js installed, the tests also
+run the scan page's own recogniser and hold the Python copy to the same answers.

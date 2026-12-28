@@ -121,7 +121,8 @@ def apply(root: tk.Tk) -> dict[str, tkfont.Font]:
 
     s.configure("TEntry", fieldbackground=PANEL_2, foreground=TEXT, bordercolor=LINE, lightcolor=PANEL_2,
                 darkcolor=PANEL_2, padding=px(8, 5), insertcolor=ACCENT)
-    s.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)])
+    s.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)],
+          fieldbackground=[("readonly", PANEL_2), ("disabled", PANEL_2)])        # newer versions of Tk make these light
     s.configure("Command.TEntry", padding=px(10, 8), font=f["mono"])
 
     # Tabs: flat, the open one lit in the accent. All one size, so they do not jump when one is picked.
