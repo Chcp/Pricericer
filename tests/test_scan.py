@@ -115,9 +115,17 @@ def test_pictures_file_is_whole():
     used = [a for shared, *_, own in known.values() for a in (shared, own)]
     assert len(known) > 100_000 and max(used) == arts - 1 and set(range(arts)) <= set(used)
     owned = [own for *_, own in known.values() if own >= 0]
-    assert len(owned) == len(set(owned)) > 2000 and not any(line for _, line, *_, own in known.values() if own >= 0)     # only those without a number
+    assert len(owned) == len(set(owned)) > 2000
     head, col = blob.load((Path(pack.__file__).parent / "data" / "prints.bin").read_bytes())
     assert len(col["prints"]) == arts * 64
+
+
+def test_printings_share_a_picture_only_if_they_look_the_same():
+    """The normal Glorious Gale was once held against the front card of a theme pack with the same art, and stayed nameless."""
+    _, known = pack.pictures()
+    gale, front, flats, reprint, old_frame = (known["mtg", s, n][0] for s, n in (
+        ("ltr", "51"), ("fltr", "2"), ("mh2", "248"), ("mm3", "239"), ("mh2", "437")))
+    assert gale != front and flats == reprint != old_frame
 
 
 def add_new_card(con):

@@ -6,6 +6,7 @@ import { Reader } from "./reader.js";
 
 const CARD = 3;                                                           // outline score above which something is a card
 const LEAD = 0.12, SAFE = 0.15, SURE = 0.2;                               // how far the best name must be ahead of the next: at all, without help from the small print, beyond any second look
+const MAYBE = 0.1;                                                        // and to be asked about, where nothing else was found
 const ALIKE = 0.3;                                                        // pictures this close to the best one may be the card too
 const PICTURE = 12;                                                       // what a point of picture likeness weighs against the small print
 const PRINT = 1 / 3, CLEAR = 2 / 3;                                       // what a point of small print weighs once the name is known, and how far the best printing must be ahead of the next one
@@ -277,9 +278,9 @@ export class Scanner {
       if (!m || a.sure <= CARD && m.lead < LEAD) continue;                // neither the outline nor the picture says "card"
       if (a.read) {
         Object.assign(card, { state: "sure", q: a.read.q, options: a.read.options, foil: a.read.options[0].foil, by: "number" });
-      } else if (known(a)) {
+      } else if (known(a) || a.sure > CARD && m.lead >= MAYBE) {
         const { options, clear, read } = this.printing(pics, m);
-        Object.assign(card, { state: clear && (read || m.lead >= SAFE && !odd(m.q, named)) ? "sure" : "check", options, foil: options[0].foil });
+        Object.assign(card, { state: known(a) && clear && (read || m.lead >= SAFE && !odd(m.q, named)) ? "sure" : "check", options, foil: options[0].foil });
       } else {
         const seen = new Set();
         for (const n of m.near) { const p = this.cat.ofArt(n.art)[0]; if (!seen.has(this.cat.name[p]) && seen.size < 5) { seen.add(this.cat.name[p]); card.options.push({ p, score: n.like, foil: 0 }); } }

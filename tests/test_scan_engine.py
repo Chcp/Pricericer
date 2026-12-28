@@ -26,11 +26,17 @@ PITCHES = {"XCC001": 1, "XCC002": 2, "XCC003": 3}
 BORDERS = {"xaa": (18, 18, 20), "xbb": (236, 234, 228)}
 # and one that was printed again in paler colours, with nothing else to tell the two apart
 PALER = {"xaa": 0, "xbb": 0.35}
+# a picture between two cards: how much of Frost Lantern shows through Ember Well, and what that makes of it
+BETWEEN = {0.3: "sure", 0.367: "check", 0.44: "unknown"}
 
 
 def picture(key, mark="•"):
     art = next(art for _, s, n, art in CARDS if (s, n) == key)
     return scan_cards.draw(art, [f"R {int(key[1]):04}", f"{key[0].upper()} {mark} EN"])
+
+
+def between(share):
+    return scan_cards.Image.blend(scan_cards.draw(5, []), scan_cards.draw(6, []), share)
 
 
 def paler(s):
@@ -95,6 +101,12 @@ def test_small_print_that_cannot_be_read_is_a_question_not_a_guess(scanner):
         ("Amber Falcon", "sure", 1), ("Cinder Path", "check", 2), ("Dusk Warden", "check", 2), ("Frost Lantern", "sure", 1)]
 
 
+def test_a_name_that_is_only_just_ahead_is_a_question(scanner):
+    found = scanner.scan(scan_cards.photo([between(share) for share in BETWEEN], 3))
+    assert [(c.state, scanner.cat.describe(c.options[0].p)["name"]) for c in found] == [(state, "Ember Well") for state in BETWEEN.values()]
+    assert engine.MAYBE < found[1].lead < engine.LEAD and len(found[2].options) > 1        # too close to call: several names to choose from
+
+
 def test_the_colour_of_the_strip_tells_the_pitch(scanner):
     found = scanner.scan(scan_cards.photo([scan_cards.draw(7, [], pitch=c) for c in PITCHES.values()], 3))
     assert [scanner.cat.describe(c.options[0].p)["number"] for c in found] == list(PITCHES)
@@ -147,12 +159,13 @@ def test_nothing_on_an_empty_table(scanner):
 @pytest.mark.parametrize("dense", [8, 4.5])
 def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense):
     cards = [picture(k, "★") for k in PAGE] + [scan_cards.draw(7, [n], pitch=c) for n, c in PITCHES.items()]
-    cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()] + [paler(s) for s in PALER] + [scan_cards.draw(1, [])]
+    cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()] + [paler(s) for s in PALER] + [scan_cards.draw(1, []), between(0.35), between(0.36)]
     photo = scan_cards.photo(cards, 3, dense=dense, seed=2, sizes={13: 0.7})
     browser = scan_cards.in_the_browser(photo, shelf[2], tmp_path)
     if browser is None:
         pytest.skip("Node.js is not installed")
     here = scanner.scan(photo)
+    assert any(engine.MAYBE < c.lead < engine.LEAD for c in here)                          # the close call is among them
     assert [(c.state, c.row, c.column, [o.p for o in c.options]) for c in here] == \
         [(c["state"], c["row"], c["column"], [o["p"] for o in c["options"]]) for c in browser]
     for mine, its in zip(here, browser):

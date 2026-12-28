@@ -336,7 +336,7 @@ def print_texts(cat: Catalogue, p: int) -> Texts:
 
 # --------------------------------------------------------------------------- from a photo to cards (web/scanner.js)
 
-CARD, LEAD, SAFE, SURE = 3, 0.12, 0.15, 0.2
+CARD, MAYBE, LEAD, SAFE, SURE = 3, 0.1, 0.12, 0.15, 0.2
 ALIKE, PICTURE, PRINT, CLEAR, READ, READ_LEAD, COMMON, UNREAD = 0.3, 12, 1 / 3, 2 / 3, 1.5, 3, 0.1, -6
 TOP, OUT = 0.55, -4.5
 TELLING, LETTERS, LEGIBLE = {1, 4}, 3, 4 * 88
@@ -669,9 +669,9 @@ class Scanner:
             if a.read:
                 card.q, card.options = a.read
                 card.state, card.foil = "sure", card.options[0].foil
-            elif a.known:
+            elif a.known or a.sure > CARD and a.lead >= MAYBE:
                 card.options, clear, read = self.printing(pics, m)
-                sure = clear and (read or m.lead >= SAFE and not _odd(m.q, named))
+                sure = a.known and clear and (read or m.lead >= SAFE and not _odd(m.q, named))
                 card.state, card.foil = "sure" if sure else "check", card.options[0].foil
             else:
                 seen: dict[int, Option] = {}

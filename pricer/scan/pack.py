@@ -42,9 +42,10 @@ def pictures() -> tuple[int, dict[tuple[str, str, str], tuple[int, int, int, str
     fingerprint of its own).
 
     Magic printings are found by set and number, Flesh and Blood ones by the name of their picture file. Printings with the
-    same art, frame and border share a fingerprint. Those too old to carry a number may have one of their own besides. A
-    blank cell in the file repeats the one above it, "+" is the next fingerprint, "=" the next one after that, for this
-    printing alone, and "-" stands for no set.
+    same art that look the same (name, layout, frame, border, showcase and the like) share a fingerprint. Those too old to
+    carry a number, and those whose picture is still far from the shared one, have one of their own besides. A blank cell in
+    the file repeats the one above it, "+" is the next fingerprint, "=" the next one after that, for this printing alone,
+    and "-" stands for no set.
     """
     out, last, top = {}, ["", "", "0", "0", "", "0"], -1
     for row in gzip.decompress(_picture_file()).decode("utf-8").splitlines():
