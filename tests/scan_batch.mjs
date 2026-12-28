@@ -35,10 +35,18 @@ const rules = {
     assert.equal(status(card([original, list(800)]), settings).mark, "sure");
     assert.equal(status(card([original, list(0)]), settings).mark, "sure");                // no store sells it: nothing to compare
     assert.equal(status(card([original, list(600)], "sure", { done: true }), settings).mark, "sure");
-    assert.equal(twins(card([original, printing("exo", "95z", 90000, { print: "exo 95" })])).length, 0);
     assert.equal(twins(card([original, printing("exo", "95", 5000, { variant: "other picture", score: 6 })])).length, 0);
     assert.match(status(card([printing("pdsk", "157p", 900, { print: "dsk 157" }), printing("dsk", "157", 300, { print: "dsk 157" })]), settings).ask, /promo has a date or a symbol/);
     assert.equal(status(card([original, list(700)], "sure", { finish: "foil" }), settings).mark, "check");      // A$36 against A$21
+  },
+  "a printing that also exists as a numbered copy is always a question"() {
+    const numbered = printing("brr", "77z", 0, { print: "brr 77", score: 9.5 }), both = [printing("brr", "77", 500), numbered], { mark, ask, from } = status(card(both), settings);
+    assert.deepEqual([mark, from.map((o) => o.number)], ["check", ["77", "77z"]]);         // no store sells one, which says nothing about its worth
+    assert.match(ask, /number such as 123\/500/);
+    assert.equal(status(card(both, "sure", { done: true }), settings).mark, "sure");
+    assert.equal(status(card([numbered]), settings).mark, "sure");
+    const cards = [card([printing("brr", "12", 100), printing("bro", "3", 100)], "check"), card([printing("bro", "9", 100), ...both], "check"), card([printing("bro", "8", 100), printing("brr", "13", 100)], "check")];
+    assert.deepEqual(alsoAnswered(cards, cards[0], settings), [[cards[2], 1]]);            // an answer for the set does not settle it
   },
   "a card asks for its printing, or for a second look when it is dear"() {
     const cheap = printing("exo", "95", 300), dear = printing("lea", "1", 2500);

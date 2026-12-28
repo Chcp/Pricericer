@@ -17,7 +17,7 @@ from tests.conftest import card  # noqa: E402
 # name, set, number and the number that picks the picture: two pairs share a picture and differ only in their small print
 CARDS = [("Amber Falcon", "xaa", "12", 1), ("Broken Compass", "xaa", "87", 2), ("Cinder Path", "xaa", "140", 3), ("Cinder Path", "xbb", "233", 3),
          ("Dusk Warden", "xbb", "7", 4), ("Dusk Warden", "xaa", "201", 4), ("Ember Well", "xbb", "56", 5), ("Frost Lantern", "xbb", "301", 6),
-         ("Glass Anvil", "xbb", "310", 9), ("Glass Anvil", "xbb", "310p", 9)]
+         ("Glass Anvil", "xbb", "310", 9), ("Glass Anvil", "xbb", "310p", 9), ("Ivory Tower", "xaa", "77", 11), ("Ivory Tower", "xaa", "77z", 11)]
 NAMES = {(s, n): name for name, s, n, _ in CARDS}
 PAGE = [("xaa", "12"), ("xaa", "87"), ("xbb", "233"), ("xaa", "201"), ("xbb", "56"), ("xbb", "301")]
 # the same Flesh and Blood card in three pitches: one picture, another number, and a strip in another colour
@@ -174,6 +174,23 @@ def test_a_promo_that_repeats_the_number_is_a_question_only_when_its_price_is_an
             [d["number"] for d in asked]
 
 
+def test_a_printing_that_also_exists_as_a_numbered_copy_is_always_a_question(scanner):
+    """Only a number such as 123/500 on its picture tells it from the normal card, and it is worth far more. No store sells one here."""
+    cat, (found,) = scanner.cat, scanner.scan(scan_cards.photo([picture(("xaa", "77"))], 1))
+    options = [cat.describe(o.p) for o in found.options]
+    assert (found.state, [d["number"] for d in options]) == ("sure", ["77", "77z"])
+    assert folder._twins(cat, found.options, options, "nonfoil") == options
+
+
+@pytest.mark.parametrize("key", [("xbb", "310"), ("xaa", "77")])
+def test_a_printing_with_the_same_small_print_is_no_reason_to_read_it_again(scanner, monkeypatch, key):
+    """A closer look cannot tell the two apart, and can only blur the star of a foil."""
+    closer = []
+    monkeypatch.setattr(scanner.reader, "closer", lambda *a: closer.append(a) or [])
+    (found,) = scanner.scan(scan_cards.photo([picture(key, "★")], 1))
+    assert found.foil > folder.STAR and not closer
+
+
 def test_nothing_on_an_empty_table(scanner):
     assert scanner.scan(scan_cards.photo([], 2)[:900]) == []
 
@@ -182,6 +199,7 @@ def test_nothing_on_an_empty_table(scanner):
 def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense, step):
     cards = [picture(k, "★") for k in PAGE] + [scan_cards.draw(7, [n], pitch=c) for n, c in PITCHES.items()]
     cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()] + [paler(s) for s in PALER] + [scan_cards.draw(1, []), between(0.35), between(0.36), shiny(5)]
+    cards.append(picture(("xaa", "77"), "★"))
     photo = scan_cards.photo(cards, 3, dense=dense, seed=2, sizes={13: 0.7})[:, ::step].copy()             # -1: mirrored
     browser = scan_cards.in_the_browser(photo, shelf[2], tmp_path)
     if browser is None:

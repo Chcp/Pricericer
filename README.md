@@ -111,7 +111,8 @@ phone's own camera app takes the pictures. A photo can hold one card or fifty, i
 
 - Every card gets a mark: a tick (sure), a question (which printing is it?) or a dash (not recognised). One tap answers a
   question, and the same answer can be used for the other cards from that set. A stamped promo and a copy from The List carry
-  the number of the normal card, so Pricer also asks when those sell for quite another price, and says what to look for.
+  the number of the normal card, so Pricer also asks when those sell for quite another price, and says what to look for. It
+  always asks about a Magic card that also exists as a numbered copy (123/500), because that one is worth far more.
 - The lowest and next-lowest store prices stand beside each card, with a warning when the lowest is under half of the next.
 - **Selling**, **Buying** (what to offer, a share of the lowest price that you choose) and **Binder** (page and pocket of
   every card) change what is shown, not what was scanned.

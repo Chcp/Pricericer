@@ -299,8 +299,7 @@ def _settled(cat: Catalogue, fits: dict[int, Fit | None]) -> bool:
     got = sorted(((p, f) for p, f in fits.items() if f), key=lambda a: -a[1].score)
     if not got or got[0][1].score < STOP:
         return False
-    same = lambda p: (cat.numbers[p], cat.set[p], cat.edition[p])  # noqa: E731
-    rival = next((f for p, f in got if same(p) != same(got[0][0])), None)
+    rival = next((f for p, f in got if cat.small_print(p) != cat.small_print(got[0][0])), None)
     return rival is None or got[0][1].score - rival.score >= FAR
 
 
