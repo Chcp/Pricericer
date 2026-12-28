@@ -39,6 +39,13 @@ def between(share):
     return scan_cards.Image.blend(scan_cards.draw(5, []), scan_cards.draw(6, []), share)
 
 
+def shiny(seed):
+    """A foil under a lamp: yellow light runs into blue across the card and leaves little of its own colours."""
+    im = np.asarray(scan_cards.draw(seed, []))
+    far = np.add.outer(np.arange(im.shape[0]) / im.shape[0], np.arange(im.shape[1]) / im.shape[1])[..., None] / 2
+    return scan_cards.Image.fromarray((im * 0.3 + (np.array([255, 220, 0]) * (1 - far) + np.array([0, 160, 255]) * far) * 0.7).astype(np.uint8))
+
+
 def paler(s):
     im = scan_cards.draw(10, [], border=BORDERS["xbb"])
     return scan_cards.Image.blend(im, scan_cards.Image.new("RGB", im.size, (225, 225, 225)), PALER[s])
@@ -107,6 +114,21 @@ def test_a_name_that_is_only_just_ahead_is_a_question(scanner):
     assert engine.MAYBE < found[1].lead < engine.LEAD and len(found[2].options) > 1        # too close to call: several names to choose from
 
 
+def test_a_foil_whose_shine_hides_its_colours_is_named_by_its_lines(scanner, monkeypatch):
+    photo = scan_cards.photo([shiny(5)], 1)
+    (found,) = scanner.scan(photo)
+    assert (found.state, scanner.cat.describe(found.options[0].p)["name"]) == ("check", "Ember Well")
+    assert found.lead > engine.SAFE                             # far enough ahead to be sure, had it been named by its colours too
+    monkeypatch.setattr(scanner, "in_odd_light", lambda *_: None)
+    assert [c.state for c in scanner.scan(photo)] == ["unknown"]
+
+
+def test_a_mirrored_photo_is_read_like_any_other(scanner):
+    """Some front cameras flip the picture."""
+    found = scanner.scan(scan_cards.photo([picture(k) for k in PAGE], 3)[:, ::-1])
+    assert said(scanner, found) == [(k, "sure", i // 3 + 1, i % 3 + 1) for i, k in enumerate(PAGE)]
+
+
 def test_the_colour_of_the_strip_tells_the_pitch(scanner):
     found = scanner.scan(scan_cards.photo([scan_cards.draw(7, [], pitch=c) for c in PITCHES.values()], 3))
     assert [scanner.cat.describe(c.options[0].p)["number"] for c in found] == list(PITCHES)
@@ -156,11 +178,11 @@ def test_nothing_on_an_empty_table(scanner):
     assert scanner.scan(scan_cards.photo([], 2)[:900]) == []
 
 
-@pytest.mark.parametrize("dense", [8, 4.5])
-def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense):
+@pytest.mark.parametrize("dense, step", [(8, 1), (4.5, 1), (8, -1)])
+def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense, step):
     cards = [picture(k, "★") for k in PAGE] + [scan_cards.draw(7, [n], pitch=c) for n, c in PITCHES.items()]
-    cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()] + [paler(s) for s in PALER] + [scan_cards.draw(1, []), between(0.35), between(0.36)]
-    photo = scan_cards.photo(cards, 3, dense=dense, seed=2, sizes={13: 0.7})
+    cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()] + [paler(s) for s in PALER] + [scan_cards.draw(1, []), between(0.35), between(0.36), shiny(5)]
+    photo = scan_cards.photo(cards, 3, dense=dense, seed=2, sizes={13: 0.7})[:, ::step].copy()             # -1: mirrored
     browser = scan_cards.in_the_browser(photo, shelf[2], tmp_path)
     if browser is None:
         pytest.skip("Node.js is not installed")

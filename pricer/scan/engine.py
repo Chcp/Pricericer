@@ -336,7 +336,7 @@ def print_texts(cat: Catalogue, p: int) -> Texts:
 
 # --------------------------------------------------------------------------- from a photo to cards (web/scanner.js)
 
-CARD, MAYBE, LEAD, SAFE, SURE = 3, 0.1, 0.12, 0.15, 0.2
+CARD, MAYBE, LEAD, SAFE, SURE, FADED = 3, 0.1, 0.12, 0.15, 0.2, 0.25
 ALIKE, PICTURE, PRINT, CLEAR, READ, READ_LEAD, COMMON, UNREAD = 0.3, 12, 1 / 3, 2 / 3, 1.5, 3, 0.1, -6
 TOP, OUT = 0.55, -4.5
 TELLING, LETTERS, LEGIBLE = {1, 4}, 3, 4 * 88
@@ -382,6 +382,7 @@ class Place:
     sure: float
     ways: list[Way] = field(default_factory=list)
     read: tuple[np.ndarray, list[Option]] | None = None
+    faded: bool = False                                          # named by the lines of its picture, not by the colours
 
     @property
     def lead(self) -> float:
@@ -510,8 +511,11 @@ class Scanner:
 
     # ---- naming
 
-    def fingerprint(self, c: np.ndarray) -> np.ndarray:
-        f = (describe_picture(c) - self.mean) @ self.project
+    def fingerprint(self, c: np.ndarray, colour: float = 1) -> np.ndarray:
+        """The 64 numbers a picture is looked up by. colour: how much the colours count."""
+        f = describe_picture(c) - self.mean
+        f[560:] *= colour
+        f = f @ self.project
         return f / np.linalg.norm(f)
 
     def nearest(self, f: np.ndarray, count: int = 24) -> list[tuple[int, float]]:
@@ -519,20 +523,30 @@ class Scanner:
         top = np.argpartition(-like, count)[:count] if len(like) > count else np.arange(len(like))
         return [(int(a), float(like[a])) for a in top[np.lexsort((top, -like[top]))]]
 
-    def name(self, pics, q, mirrored: bool = False) -> list[Way]:
+    def name(self, pics, q, mirrored: bool = False, colour: float = 1) -> list[Way]:
         """What the picture says, for both ways up, the likelier one first."""
         out, cat = [], self.cat
         for half in (0, 2):
             r = np.roll(q, -half, 0)
             if mirrored:
                 r = r[[1, 0, 3, 2]]
-            every = self.nearest(self.fingerprint(cut(pics, r, 80, 112)))
+            every = self.nearest(self.fingerprint(cut(pics, r, 80, 112), colour))
             near = [(a, like) for a, like in every if cat.of_art(a)]
             if near:
                 names = [int(cat.name[cat.of_art(a)[0]]) for a, _ in near]
                 other = next((like for n, (_, like) in zip(names, near) if n != names[0]), every[-1][1])
                 out.append(Way(r, near, names[0], near[0][1], near[0][1] - other))
         return sorted(out, key=lambda w: -w.like)
+
+    def says(self, pics, a: Place, mirrored: bool = False, colour: float = 1) -> list[Way]:
+        """What the picture in an outline says; where that leaves a doubt, further in too: the outline may be the sleeve's."""
+        ways = self.name(pics, a.q, mirrored, colour)
+        if ways and a.sure > CARD and ways[0].lead < SAFE:
+            for rim in (0.02, 0.04):
+                inner = self.name(pics, through(from_unit(a.q), CORNERS * (1 - 2 * rim) + rim), mirrored, colour)
+                if inner and inner[0].like > ways[0].like:
+                    ways = inner
+        return ways
 
     def top(self, pics, q, looks: set[int]) -> list[float]:
         """What the top of the card says against every look its printings have (pack.py)."""
@@ -596,38 +610,38 @@ class Scanner:
                 return way.q, [o for o in options if cat.name[o.p] == name]
         return None
 
-    def settle(self, pics, places: list[Place]) -> list[Place]:
+    def settle(self, pics, places: list[Place], mirrored: bool = False) -> list[Place]:
         """The surest outlines among some places, each with what its picture says."""
         out = _apart_only([self.line_up(pics, a.q) for a in places], 0.4)
         for a in out:
-            a.ways = self.name(pics, a.q)
-            if a.sure > CARD and a.lead < SAFE:                 # the outline may be the sleeve's: look a little further in
-                for rim in (0.02, 0.04):
-                    inner = self.name(pics, through(from_unit(a.q), CORNERS * (1 - 2 * rim) + rim))
-                    if inner and inner[0].like > a.ways[0].like:
-                        a.ways = inner
+            a.ways = self.says(pics, a, mirrored)
         return out
 
-    def again(self, pics, a: Place) -> list[Place]:
+    def again(self, pics, a: Place, mirrored: bool) -> list[Place]:
         """A second try where the picture names no card, or only just."""
         if a.sure <= CARD or a.lead >= SURE:
             return [a]
         tl, tr, br, bl = a.q
         left, right = (tl + bl) / 2, (tr + br) / 2              # two cards on their side, one above the other
         halves = [Place(np.array(q), 0) for q in ([left, tl, tr, right], [bl, left, right, br])]
-        pair = [p for p in self.settle(pics, halves) if p.known]
+        pair = [p for p in self.settle(pics, halves, mirrored) if p.known]
         if pair or a.known:
             return pair or [a]
         if _side(tl, bl) >= LEGIBLE and a.ways:
             a.read = self.by_number(pics, a.ways)
-        return [a if a.read else self.in_stack(pics, a.q) or a]
+        return [a if a.read else self.in_stack(pics, a.q, mirrored) or self.in_odd_light(pics, a, mirrored) or a]
 
-    def in_stack(self, pics, q) -> Place | None:
+    def in_odd_light(self, pics, a: Place, mirrored: bool) -> Place | None:
+        """Under the shine of a foil or a coloured lamp the lines of a picture can still name the card."""
+        ways = self.says(pics, a, mirrored, FADED) if a.lead < MAYBE else []
+        return Place(a.q, a.sure, ways, faded=True) if ways and ways[0].lead >= LEAD else None
+
+    def in_stack(self, pics, q, mirrored: bool) -> Place | None:
         """In a stack the edge of a card behind is easily taken for the front card's own: look again from further in."""
         a, b, c, d = q
         for r in ([a + (d - a) * 0.12, b + (c - b) * 0.12, c, d], [a, b, c + (b - c) * 0.12, d + (a - d) * 0.12]):
             other = self.line_up(pics, np.array(r))
-            other.ways = self.name(pics, other.q)
+            other.ways = self.name(pics, other.q, mirrored)
             if other.known:
                 return other
         return None
@@ -636,7 +650,7 @@ class Scanner:
 
     def scan(self, photo: np.ndarray) -> list[Card]:
         """Every card on a photo in reading order."""
-        pics, wide = levels(photo), max(photo.shape[:2])
+        pics, wide, mirrored = levels(photo), max(photo.shape[:2]), False
 
         def count(places: list[Place]) -> int:
             return sum(a.known for a in places)
@@ -653,10 +667,10 @@ class Scanner:
                 places = other
         real = sum(a.sure > CARD for a in places)
         if real > 2 and real > 2 * count(places):               # a selfie camera flips the picture
-            other = [Place(a.q, a.sure, self.name(pics, a.q, True)) for a in places]
+            other = [Place(a.q, a.sure, self.says(pics, a, True)) for a in places]
             if count(other) > count(places) + 2:
-                places = other
-        places = [b for a in places for b in self.again(pics, a)]
+                places, mirrored = other, True
+        places = [b for a in places for b in self.again(pics, a, mirrored)]
         named = [a.q for a in places if a.known]
         named_first = [Place(a.q, 100 + a.sure if a.known else a.sure, [a]) for a in places]
         order = _apart_only(named_first, 0.4)
@@ -671,7 +685,7 @@ class Scanner:
                 card.state, card.foil = "sure", card.options[0].foil
             elif a.known or a.sure > CARD and a.lead >= MAYBE:
                 card.options, clear, read = self.printing(pics, m)
-                sure = a.known and clear and (read or m.lead >= SAFE and not _odd(m.q, named))
+                sure = a.known and clear and (read or m.lead >= SAFE and not a.faded and not _odd(m.q, named))
                 card.state, card.foil = "sure" if sure else "check", card.options[0].foil
             else:
                 seen: dict[int, Option] = {}
@@ -690,8 +704,11 @@ def in_order(cards: list[Card]) -> list[Card]:
         return []
     ux, uy = np.sum([(c.q[1] - c.q[0]) / (_side(c.q[0], c.q[1]) or 1) for c in cards], 0)
     n = math.hypot(ux, uy) or 1
+    down = np.array([-uy, ux]) / n
+    if sum(np.sign((c.q[3] - c.q[0]) @ down) for c in cards) < 0:                 # a mirrored photo: down is on the other side
+        down = -down
     tall = sorted(_side(c.q[0], c.q[3]) for c in cards)[len(cards) >> 1]
-    spots = [(c, c.q.mean(0) @ (ux, uy) / n, c.q.mean(0) @ (-uy, ux) / n) for c in cards]
+    spots = [(c, c.q.mean(0) @ (ux, uy) / n, c.q.mean(0) @ down) for c in cards]
     rows: list[tuple[float, list]] = []
     for c, x, y in sorted(spots, key=lambda s: s[2]):
         if rows and y - rows[-1][0] < tall / 2:

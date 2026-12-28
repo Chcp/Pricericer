@@ -93,10 +93,10 @@ export function describePicture(c) {
   return out;
 }
 
-/** The 64 numbers a picture is looked up by. prints: {mean, project} from the fingerprint file. */
-export function fingerprint(c, prints) {
+/** The 64 numbers a picture is looked up by. prints: {mean, project} from the fingerprint file. colour: how much the colours count. */
+export function fingerprint(c, prints, colour = 1) {
   const raw = describePicture(c), f = new Float32Array(64), P = prints.project;
-  for (let i = 0; i < 720; i++) { const v = raw[i] - prints.mean[i], at = i * 64; for (let k = 0; k < 64; k++) f[k] += v * P[at + k]; }
+  for (let i = 0; i < 720; i++) { const v = (raw[i] - prints.mean[i]) * (i < 560 ? 1 : colour), at = i * 64; for (let k = 0; k < 64; k++) f[k] += v * P[at + k]; }
   let n = 0;
   for (const v of f) n += v * v;
   n = Math.sqrt(n);
