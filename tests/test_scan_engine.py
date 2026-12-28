@@ -17,7 +17,8 @@ from tests.conftest import card  # noqa: E402
 # name, set, number and the number that picks the picture: two pairs share a picture and differ only in their small print
 CARDS = [("Amber Falcon", "xaa", "12", 1), ("Broken Compass", "xaa", "87", 2), ("Cinder Path", "xaa", "140", 3), ("Cinder Path", "xbb", "233", 3),
          ("Dusk Warden", "xbb", "7", 4), ("Dusk Warden", "xaa", "201", 4), ("Ember Well", "xbb", "56", 5), ("Frost Lantern", "xbb", "301", 6),
-         ("Glass Anvil", "xbb", "310", 9), ("Glass Anvil", "xbb", "310p", 9), ("Ivory Tower", "xaa", "77", 11), ("Ivory Tower", "xaa", "77z", 11)]
+         ("Glass Anvil", "xbb", "310", 9), ("Glass Anvil", "xbb", "310p", 9), ("Ivory Tower", "xaa", "77", 11), ("Ivory Tower", "xaa", "77z", 11),
+         ("Jade Idol", "xaa", "361", 12), ("Jade Idol", "xaa", "61", 12)]
 NAMES = {(s, n): name for name, s, n, _ in CARDS}
 PAGE = [("xaa", "12"), ("xaa", "87"), ("xbb", "233"), ("xaa", "201"), ("xbb", "56"), ("xbb", "301")]
 # the same Flesh and Blood card in three pitches: one picture, another number, and a strip in another colour
@@ -26,6 +27,8 @@ PITCHES = {"XCC001": 1, "XCC002": 2, "XCC003": 3}
 BORDERS = {"xaa": (18, 18, 20), "xbb": (236, 234, 228)}
 # and one that was printed again in paler colours, with nothing else to tell the two apart
 PALER = {"xaa": 0, "xbb": 0.35}
+# a special foil: its picture in the list has colours that no photo shows
+SPECIAL = ("xaa", "61")
 # a picture between two cards: how much of Frost Lantern shows through Ember Well, and what that makes of it
 BETWEEN = {0.3: "sure", 0.367: "check", 0.44: "unknown"}
 
@@ -46,9 +49,12 @@ def shiny(seed):
     return scan_cards.Image.fromarray((im * 0.3 + (np.array([255, 220, 0]) * (1 - far) + np.array([0, 160, 255]) * far) * 0.7).astype(np.uint8))
 
 
+def tinted(im, colour, share):
+    return scan_cards.Image.blend(im, scan_cards.Image.new("RGB", im.size, colour), share)
+
+
 def paler(s):
-    im = scan_cards.draw(10, [], border=BORDERS["xbb"])
-    return scan_cards.Image.blend(im, scan_cards.Image.new("RGB", im.size, (225, 225, 225)), PALER[s])
+    return tinted(scan_cards.draw(10, [], border=BORDERS["xbb"]), (225, 225, 225), PALER[s])
 
 
 @pytest.fixture(scope="module")
@@ -74,6 +80,9 @@ def shelf(tmp_path_factory):
     first, again = arts + len(fresh), arts + len(fresh) + 1     # the two share the first one's picture, and the second has its own besides
     fresh |= {("mtg", s, "400"): engine.print_of(np.asarray(paler(s))) for s in PALER}
     old |= {("mtg", s, "400"): (first, 0, 0, s, True, own) for s, own in zip(PALER, (pack.NO_PICTURE, again))}
+    fresh["special"] = engine.print_of(np.asarray(tinted(scan_cards.draw(12, []), (90, 60, 200), 0.35)))
+    shared, own = (arts + list(fresh).index(k) for k in (("mtg", "xaa", "361"), "special"))
+    old[("mtg", *SPECIAL)] = (shared, 1, 0, "xaa", False, own)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pack, "pictures", lambda: (arts, known | old))
         yield tmp / "test.db", fresh, pack.build(con, fresh)[0]
@@ -152,6 +161,14 @@ def test_a_card_of_another_size_than_those_around_it_is_a_question(scanner, size
     assert [c.state for c in found] == ["sure"] * 5 + [state]
 
 
+def test_the_colours_of_a_special_foil_do_not_count_against_its_number(scanner):
+    """Even small print that is hard to read says more than they do."""
+    (found,) = scanner.scan(scan_cards.photo([scan_cards.draw(12, [])], 1))
+    first, other = found.options
+    assert (found.state, scanner.cat.numbers[first.p], scanner.cat.numbers[other.p]) == ("check", SPECIAL[1], "361")
+    assert scanner.cat.own[first.p] and first.score > other.score
+
+
 @pytest.mark.parametrize("reads, first", [((-9, -6), "140"), ((-4, 2), "233")])
 def test_blurred_small_print_does_not_overrule_the_picture(scanner, monkeypatch, reads, first):
     cat = scanner.cat
@@ -199,7 +216,7 @@ def test_nothing_on_an_empty_table(scanner):
 def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense, step):
     cards = [picture(k, "★") for k in PAGE] + [scan_cards.draw(7, [n], pitch=c) for n, c in PITCHES.items()]
     cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()] + [paler(s) for s in PALER] + [scan_cards.draw(1, []), between(0.35), between(0.36), shiny(5)]
-    cards.append(picture(("xaa", "77"), "★"))
+    cards += [picture(("xaa", "77"), "★"), scan_cards.draw(12, [])]
     photo = scan_cards.photo(cards, 3, dense=dense, seed=2, sizes={13: 0.7})[:, ::step].copy()             # -1: mirrored
     browser = scan_cards.in_the_browser(photo, shelf[2], tmp_path)
     if browser is None:

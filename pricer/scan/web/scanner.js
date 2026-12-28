@@ -188,7 +188,8 @@ export class Scanner {
   /**
    * The printings the picture allows, best first, whether one of them is clear, and whether its small print was read. The
    * further off even the best small print is, the less all of it counts: blurred letters fit a short line better than a long one.
-   * Printings that differ in no more than the colours of their pictures come in the order of those, but none of them is clear.
+   * Printings without a number, alike but for the colours of their pictures, come in the order of those, but none of them is
+   * clear. Where there is a number the colours do not count: the picture of a special foil has some that no photo shows.
    */
   printing(pics, m) {
     const cat = this.cat, options = [], met = new Set(), like = new Map(m.near.map((a) => [a.art, a.like]));
@@ -201,7 +202,7 @@ export class Scanner {
     const weight = PRINT / (1 + Math.max(0, -Math.max(...options.map((o) => o.read))));
     const top = this.top(pics, m.q, new Set(options.map((o) => cat.top[o.p]))), against = (o) => top[cat.top[o.p]];
     for (const o of options) o.score += weight * o.read + against(o);
-    const rank = new Map(options.map((o) => [o, o.score + PICTURE * ((like.get(cat.picture(o.p)) ?? m.near.at(-1).like) - o.like) + COMMON * Math.log2(1 + cat.sellers(o.p))]));
+    const rank = new Map(options.map((o) => [o, o.score + (cat.line[o.p] ? 0 : PICTURE * ((like.get(cat.picture(o.p)) ?? m.near.at(-1).like) - o.like)) + COMMON * Math.log2(1 + cat.sellers(o.p))]));
     options.sort((a, b) => rank.get(b) - rank.get(a));                    // where nothing tells them apart, the printing most stores sell goes first, and the page asks
     const [best] = options, out = (o) => against(o) <= OUT && o.read < best.read + READ_LEAD;            // unless its small print says otherwise
     const other = options.filter((o) => cat.print(o.p) !== cat.print(best.p) && !out(o)).sort((a, b) => b.score - a.score)[0];

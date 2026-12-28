@@ -350,6 +350,7 @@ class Option:
     foil: float = 0
     read: float = 0
     like: float = 0
+    rank: float = 0
 
 
 @dataclass
@@ -559,8 +560,9 @@ class Scanner:
 
     def printing(self, pics, m: Way) -> tuple[list[Option], bool, bool]:
         """The printings the picture allows, best first, whether one of them is clear, and whether its small print was read.
-        The further off even the best small print is, the less all of it counts. Printings that differ in no more than the
-        colours of their pictures come in the order of those, but none of them is clear."""
+        The further off even the best small print is, the less all of it counts. Printings without a number, alike but for the
+        colours of their pictures, come in the order of those, but none of them is clear. Where there is a number the colours
+        do not count: the picture of a special foil has some that no photo shows."""
         cat, met, looks = self.cat, {}, dict(m.near)
         for a, like in m.near:
             if like >= m.like - ALIKE:
@@ -580,8 +582,10 @@ class Scanner:
         against = self.top(pics, m.q, {int(cat.top[o.p]) for o in options})
         for o in options:
             o.score += weight * o.read + against[cat.top[o.p]]
-        options.sort(key=lambda o: -(o.score + PICTURE * (looks.get(cat.picture(o.p), m.near[-1][1]) - o.like)
-                                     + COMMON * math.log2(1 + cat.sellers(o.p))))
+        for o in options:
+            colours = 0 if cat.line[o.p] else looks.get(cat.picture(o.p), m.near[-1][1]) - o.like
+            o.rank = o.score + PICTURE * colours + COMMON * math.log2(1 + cat.sellers(o.p))
+        options.sort(key=lambda o: -o.rank)
         top = options[0]
 
         def out(o: Option) -> bool:                              # by its top, unless its small print says otherwise
