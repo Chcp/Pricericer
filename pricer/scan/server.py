@@ -13,6 +13,7 @@ import json
 import mimetypes
 import secrets
 import socket
+import socketserver
 import sqlite3
 import sys
 import threading
@@ -32,6 +33,7 @@ from pricer.util import USER_AGENT, data_dir
 
 PRINTS = "scan-prints.tsv"                   # in the data folder: fingerprints of cards newer than this version of Pricer
 PORT = 8437                                  # fixed, because a browser keeps its saved cards per address
+HERE = ("127.0.0.1", "::1")                  # "localhost" in the old and the new kind of address
 WEB = resources.files("pricer.scan").joinpath("web")
 DATA = resources.files("pricer.scan").joinpath("data")
 LARGEST = 8 << 20                            # bytes a page may send
@@ -65,18 +67,15 @@ class ScanServer:
     def start(self) -> str:
         """Starts serving this PC and returns the page's address."""
         if "127.0.0.1" not in self._servers:
-            self._listen("127.0.0.1")
+            self._listen(*HERE if has_new_addresses() else HERE[:1])
         return self.address("127.0.0.1").replace("127.0.0.1", "localhost")
 
     def allow_phone(self, on: bool) -> str | None:
         """Opens or closes the door for phones on the same network. Returns the address to open, None if closed or offline."""
-        for host in [h for h in self._servers if h != "127.0.0.1"]:
+        for host in [h for h in self._servers if h not in HERE]:
             self._close(host)
         host = lan_address() if on else None
-        if not host:
-            return None
-        self._listen(host)
-        return self.address(host)
+        return self.address(host) if host and self._listen(host) else None
 
     def stop(self) -> None:
         for host in list(self._servers):
@@ -85,14 +84,24 @@ class ScanServer:
     def address(self, host: str) -> str:
         return f"http://{host}:{self._servers[host].server_address[1]}/{self.secret}/"
 
-    def _listen(self, host: str) -> None:
-        for port in (*range(PORT, PORT + 10), 0):
-            with contextlib.suppress(OSError):
-                server = _Server((host, port), _Handler)
-                break
-        server.owner = self
-        self._servers[host] = server
-        threading.Thread(target=server.serve_forever, args=(0.2,), name=f"scan page {host}", daemon=True).start()
+    def _listen(self, *hosts: str) -> bool:
+        """Opens one port on all of these addresses of this PC. False if none can be had."""
+        for port in (*range(PORT, PORT + 10), 0, 0, 0):
+            opened = {}
+            try:
+                for host in hosts:
+                    opened[host] = _Server((host, port), _Handler)
+                    port = opened[host].server_address[1]
+            except OSError:
+                for server in opened.values():
+                    server.server_close()
+                continue
+            for host, server in opened.items():
+                server.owner = self
+                self._servers[host] = server
+                threading.Thread(target=server.serve_forever, args=(0.2,), name=f"scan page {host}", daemon=True).start()
+            return True
+        return False
 
     def _close(self, host: str) -> None:
         server = self._servers.pop(host)
@@ -171,6 +180,14 @@ class ScanServer:
         return [f"{c['name']} {c['number']}" for c in cards if not c["sku"]]
 
 
+def has_new_addresses() -> bool:
+    """Whether this PC has "::1" besides 127.0.0.1. Windows tries it first for "localhost", and waits if nobody answers there."""
+    with contextlib.suppress(OSError), socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+        s.bind(("::1", 0))
+        return True
+    return False
+
+
 def lan_address() -> str | None:
     """This PC's address on its own network. Nothing is sent: a connected UDP socket only picks the way out."""
     with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -201,6 +218,15 @@ class _Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = sys.platform != "win32"                  # on Windows it would let another program share the port
     owner: ScanServer
+
+    def __init__(self, address: tuple[str, int], handler: type) -> None:
+        self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
+        super().__init__(address, handler)
+
+    def server_bind(self) -> None:
+        """Without the library's search for this PC's name, which can ask the network and wait for it."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -233,7 +259,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _path(self) -> str | None:
         """What is asked for, once the address holds the secret; None (and an answer) if it does not."""
         owner, path = self.server.owner, urllib.parse.urlsplit(self.path).path
-        if self.client_address[0] != "127.0.0.1":
+        if self.client_address[0] not in HERE:
             owner.phone_seen = time.time()
         if path.startswith("/data/"):
             return path[1:]

@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -14,7 +15,7 @@ import pytest
 from pricer import cardlist
 from pricer.catalog import fabcube, scryfall
 from pricer.scan import blob, pack, qr, quick
-from pricer.scan.server import WEB, ScanServer
+from pricer.scan.server import HERE, WEB, ScanServer, has_new_addresses
 
 QUICK = json.loads(Path(__file__).with_name("quick_cases.json").read_text(encoding="utf-8"))
 NODE = shutil.which("node")
@@ -167,6 +168,25 @@ def test_page_needs_the_secret_address(server):
     assert ask(server, "api/pack", secret=False)[0].status == 404
     for path in ("../server.py", "..%2fserver.py", "nothing.js", "data/pictures.tsv.gz"):
         assert ask(server, path)[0].status == 404
+
+
+def test_localhost_answers_at_once(server):
+    """Windows looks for "localhost" at ::1 first, and keeps trying for two seconds if nobody is there."""
+    start = time.perf_counter()
+    assert server.base.hostname == "localhost" and ask(server, "")[0].status == 200
+    assert time.perf_counter() - start < 1
+    assert tuple(server._servers) == (HERE if has_new_addresses() else HERE[:1])
+    assert {s.server_address[1] for s in server._servers.values()} == {server.base.port}
+    assert server.phone_seen is None                            # that was this PC, at either address
+
+
+def test_a_second_pricer_takes_the_next_port(server):
+    second = ScanServer(server.db_path, print)
+    try:
+        assert urllib.parse.urlsplit(second.start()).port not in (server.base.port, 0)
+        assert ask(server, "")[0].status == 200
+    finally:
+        second.stop()
 
 
 def test_phone_keeps_its_address_when_let_in_again(server, monkeypatch):
