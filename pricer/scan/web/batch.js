@@ -35,18 +35,22 @@ export const price = (card) => chosen(card)?.prices[card.finish] ?? NOTHING;
 export const doubtful = ({ low, next }) => low > 0 && low < next * DOUBT;
 export const money = (cents) => `A$${(cents / 100).toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+/** Whether a printing is one of a few hundred numbered copies (123z) of a normal one. */
+const numbered = (o) => /\dz$/.test(o.number);
+
 /**
  * The printings that look the same down to the small print, such as a stamped promo or a reprint from The List, when they
- * sell for quite different prices. Numbered copies (123z) are too rare to ask about every time.
+ * sell for quite different prices. A numbered copy always does, and mostly no store has one to compare with.
  */
 export function twins(card) {
-  const c = chosen(card), same = card.options.filter((o) => o.print === c.print && Math.abs(o.score - c.score) < LEVEL && !/\dz$/.test(o.number)), lows = same.map((o) => o.prices[finishOf(o, card.finish)].low).filter(Boolean);
-  return lows.length > 1 && Math.max(...lows) - Math.min(...lows) > GAP ? same : [];
+  const c = chosen(card), same = card.options.filter((o) => o.print === c.print && Math.abs(o.score - c.score) < LEVEL), lows = same.map((o) => o.prices[finishOf(o, card.finish)].low).filter(Boolean);
+  return same.length > 1 && same.some(numbered) || lows.length > 1 && Math.max(...lows) - Math.min(...lows) > GAP ? same : [];
 }
 
 const TELLS = [
   [(o) => o.set === "plst", "One from The List has a small symbol in its bottom left corner."],
   [(o) => /\d[ps]$/.test(o.number), "A promo has a date or a symbol stamped on its picture."],
+  [numbered, "A numbered copy has a number such as 123/500 on its picture."],
 ];
 
 /** "sure", "check" or "unknown", with the question to ask and the printings to choose from. */
@@ -91,7 +95,7 @@ export function alsoAnswered(cards, card, settings) {
   for (const other of cards) {
     if (other === card || other.done || other.said?.state !== "check" || status(other, settings).mark !== "check") continue;
     const i = other.options.findIndex((o) => o.game === c.game && o.set === c.set && o.edition === c.edition);
-    if (i >= 0) out.push([other, i]);
+    if (i >= 0 && !other.options.some((o) => numbered(o) && o.print === other.options[i].print)) out.push([other, i]);      // whether it is a numbered copy only the card can tell
   }
   return out;
 }

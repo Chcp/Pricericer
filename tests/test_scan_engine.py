@@ -17,7 +17,8 @@ from tests.conftest import card  # noqa: E402
 # name, set, number and the number that picks the picture: two pairs share a picture and differ only in their small print
 CARDS = [("Amber Falcon", "xaa", "12", 1), ("Broken Compass", "xaa", "87", 2), ("Cinder Path", "xaa", "140", 3), ("Cinder Path", "xbb", "233", 3),
          ("Dusk Warden", "xbb", "7", 4), ("Dusk Warden", "xaa", "201", 4), ("Ember Well", "xbb", "56", 5), ("Frost Lantern", "xbb", "301", 6),
-         ("Glass Anvil", "xbb", "310", 9), ("Glass Anvil", "xbb", "310p", 9)]
+         ("Glass Anvil", "xbb", "310", 9), ("Glass Anvil", "xbb", "310p", 9), ("Ivory Tower", "xaa", "77", 11), ("Ivory Tower", "xaa", "77z", 11),
+         ("Jade Idol", "xaa", "361", 12), ("Jade Idol", "xaa", "61", 12)]
 NAMES = {(s, n): name for name, s, n, _ in CARDS}
 PAGE = [("xaa", "12"), ("xaa", "87"), ("xbb", "233"), ("xaa", "201"), ("xbb", "56"), ("xbb", "301")]
 # the same Flesh and Blood card in three pitches: one picture, another number, and a strip in another colour
@@ -26,6 +27,10 @@ PITCHES = {"XCC001": 1, "XCC002": 2, "XCC003": 3}
 BORDERS = {"xaa": (18, 18, 20), "xbb": (236, 234, 228)}
 # and one that was printed again in paler colours, with nothing else to tell the two apart
 PALER = {"xaa": 0, "xbb": 0.35}
+# a special foil: its picture in the list has colours that no photo shows
+SPECIAL = ("xaa", "61")
+# a picture between two cards: how much of Frost Lantern shows through Ember Well, and what that makes of it
+BETWEEN = {0.3: "sure", 0.367: "check", 0.44: "unknown"}
 
 
 def picture(key, mark="•"):
@@ -33,9 +38,23 @@ def picture(key, mark="•"):
     return scan_cards.draw(art, [f"R {int(key[1]):04}", f"{key[0].upper()} {mark} EN"])
 
 
+def between(share):
+    return scan_cards.Image.blend(scan_cards.draw(5, []), scan_cards.draw(6, []), share)
+
+
+def shiny(seed):
+    """A foil under a lamp: yellow light runs into blue across the card and leaves little of its own colours."""
+    im = np.asarray(scan_cards.draw(seed, []))
+    far = np.add.outer(np.arange(im.shape[0]) / im.shape[0], np.arange(im.shape[1]) / im.shape[1])[..., None] / 2
+    return scan_cards.Image.fromarray((im * 0.3 + (np.array([255, 220, 0]) * (1 - far) + np.array([0, 160, 255]) * far) * 0.7).astype(np.uint8))
+
+
+def tinted(im, colour, share):
+    return scan_cards.Image.blend(im, scan_cards.Image.new("RGB", im.size, colour), share)
+
+
 def paler(s):
-    im = scan_cards.draw(10, [], border=BORDERS["xbb"])
-    return scan_cards.Image.blend(im, scan_cards.Image.new("RGB", im.size, (225, 225, 225)), PALER[s])
+    return tinted(scan_cards.draw(10, [], border=BORDERS["xbb"]), (225, 225, 225), PALER[s])
 
 
 @pytest.fixture(scope="module")
@@ -61,6 +80,9 @@ def shelf(tmp_path_factory):
     first, again = arts + len(fresh), arts + len(fresh) + 1     # the two share the first one's picture, and the second has its own besides
     fresh |= {("mtg", s, "400"): engine.print_of(np.asarray(paler(s))) for s in PALER}
     old |= {("mtg", s, "400"): (first, 0, 0, s, True, own) for s, own in zip(PALER, (pack.NO_PICTURE, again))}
+    fresh["special"] = engine.print_of(np.asarray(tinted(scan_cards.draw(12, []), (90, 60, 200), 0.35)))
+    shared, own = (arts + list(fresh).index(k) for k in (("mtg", "xaa", "361"), "special"))
+    old[("mtg", *SPECIAL)] = (shared, 1, 0, "xaa", False, own)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pack, "pictures", lambda: (arts, known | old))
         yield tmp / "test.db", fresh, pack.build(con, fresh)[0]
@@ -95,6 +117,27 @@ def test_small_print_that_cannot_be_read_is_a_question_not_a_guess(scanner):
         ("Amber Falcon", "sure", 1), ("Cinder Path", "check", 2), ("Dusk Warden", "check", 2), ("Frost Lantern", "sure", 1)]
 
 
+def test_a_name_that_is_only_just_ahead_is_a_question(scanner):
+    found = scanner.scan(scan_cards.photo([between(share) for share in BETWEEN], 3))
+    assert [(c.state, scanner.cat.describe(c.options[0].p)["name"]) for c in found] == [(state, "Ember Well") for state in BETWEEN.values()]
+    assert engine.MAYBE < found[1].lead < engine.LEAD and len(found[2].options) > 1        # too close to call: several names to choose from
+
+
+def test_a_foil_whose_shine_hides_its_colours_is_named_by_its_lines(scanner, monkeypatch):
+    photo = scan_cards.photo([shiny(5)], 1)
+    (found,) = scanner.scan(photo)
+    assert (found.state, scanner.cat.describe(found.options[0].p)["name"]) == ("check", "Ember Well")
+    assert found.lead > engine.SAFE                             # far enough ahead to be sure, had it been named by its colours too
+    monkeypatch.setattr(scanner, "in_odd_light", lambda *_: None)
+    assert [c.state for c in scanner.scan(photo)] == ["unknown"]
+
+
+def test_a_mirrored_photo_is_read_like_any_other(scanner):
+    """Some front cameras flip the picture."""
+    found = scanner.scan(scan_cards.photo([picture(k) for k in PAGE], 3)[:, ::-1])
+    assert said(scanner, found) == [(k, "sure", i // 3 + 1, i % 3 + 1) for i, k in enumerate(PAGE)]
+
+
 def test_the_colour_of_the_strip_tells_the_pitch(scanner):
     found = scanner.scan(scan_cards.photo([scan_cards.draw(7, [], pitch=c) for c in PITCHES.values()], 3))
     assert [scanner.cat.describe(c.options[0].p)["number"] for c in found] == list(PITCHES)
@@ -116,6 +159,14 @@ def test_a_card_of_another_size_than_those_around_it_is_a_question(scanner, size
     """Its outline may hold only a part of a card. Small print that is read settles it."""
     found = scanner.scan(scan_cards.photo([picture(k) for k in PAGE[1:]] + [scan_cards.draw(1, [])], 3, sizes={5: size}))
     assert [c.state for c in found] == ["sure"] * 5 + [state]
+
+
+def test_the_colours_of_a_special_foil_do_not_count_against_its_number(scanner):
+    """Even small print that is hard to read says more than they do."""
+    (found,) = scanner.scan(scan_cards.photo([scan_cards.draw(12, [])], 1))
+    first, other = found.options
+    assert (found.state, scanner.cat.numbers[first.p], scanner.cat.numbers[other.p]) == ("check", SPECIAL[1], "361")
+    assert scanner.cat.own[first.p] and first.score > other.score
 
 
 @pytest.mark.parametrize("reads, first", [((-9, -6), "140"), ((-4, 2), "233")])
@@ -140,19 +191,38 @@ def test_a_promo_that_repeats_the_number_is_a_question_only_when_its_price_is_an
             [d["number"] for d in asked]
 
 
+def test_a_printing_that_also_exists_as_a_numbered_copy_is_always_a_question(scanner):
+    """Only a number such as 123/500 on its picture tells it from the normal card, and it is worth far more. No store sells one here."""
+    cat, (found,) = scanner.cat, scanner.scan(scan_cards.photo([picture(("xaa", "77"))], 1))
+    options = [cat.describe(o.p) for o in found.options]
+    assert (found.state, [d["number"] for d in options]) == ("sure", ["77", "77z"])
+    assert folder._twins(cat, found.options, options, "nonfoil") == options
+
+
+@pytest.mark.parametrize("key", [("xbb", "310"), ("xaa", "77")])
+def test_a_printing_with_the_same_small_print_is_no_reason_to_read_it_again(scanner, monkeypatch, key):
+    """A closer look cannot tell the two apart, and can only blur the star of a foil."""
+    closer = []
+    monkeypatch.setattr(scanner.reader, "closer", lambda *a: closer.append(a) or [])
+    (found,) = scanner.scan(scan_cards.photo([picture(key, "★")], 1))
+    assert found.foil > folder.STAR and not closer
+
+
 def test_nothing_on_an_empty_table(scanner):
     assert scanner.scan(scan_cards.photo([], 2)[:900]) == []
 
 
-@pytest.mark.parametrize("dense", [8, 4.5])
-def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense):
+@pytest.mark.parametrize("dense, step", [(8, 1), (4.5, 1), (8, -1)])
+def test_the_page_gives_the_same_answers(scanner, shelf, tmp_path, dense, step):
     cards = [picture(k, "★") for k in PAGE] + [scan_cards.draw(7, [n], pitch=c) for n, c in PITCHES.items()]
-    cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()] + [paler(s) for s in PALER] + [scan_cards.draw(1, [])]
-    photo = scan_cards.photo(cards, 3, dense=dense, seed=2, sizes={13: 0.7})
+    cards += [scan_cards.draw(8, [], border=c) for c in BORDERS.values()] + [paler(s) for s in PALER] + [scan_cards.draw(1, []), between(0.35), between(0.36), shiny(5)]
+    cards += [picture(("xaa", "77"), "★"), scan_cards.draw(12, [])]
+    photo = scan_cards.photo(cards, 3, dense=dense, seed=2, sizes={13: 0.7})[:, ::step].copy()             # -1: mirrored
     browser = scan_cards.in_the_browser(photo, shelf[2], tmp_path)
     if browser is None:
         pytest.skip("Node.js is not installed")
     here = scanner.scan(photo)
+    assert any(engine.MAYBE < c.lead < engine.LEAD for c in here)                          # the close call is among them
     assert [(c.state, c.row, c.column, [o.p for o in c.options]) for c in here] == \
         [(c["state"], c["row"], c["column"], [o["p"] for o in c["options"]]) for c in browser]
     for mine, its in zip(here, browser):

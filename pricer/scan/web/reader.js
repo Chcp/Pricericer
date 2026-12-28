@@ -142,7 +142,7 @@ export class Reader {
 function settled(cat, fits) {
   const got = [...fits].filter(([, f]) => f).sort((a, b) => b[1].score - a[1].score);
   if (!got.length || got[0][1].score < READ) return false;
-  const rival = got.find(([p]) => cat.numbers[p] !== cat.numbers[got[0][0]] || cat.set[p] !== cat.set[got[0][0]] || cat.edition[p] !== cat.edition[got[0][0]]);
+  const rival = got.find(([p]) => cat.print(p) !== cat.print(got[0][0]));
   return !rival || got[0][1].score - rival[1].score >= FAR;
 }
 

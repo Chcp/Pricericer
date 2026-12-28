@@ -75,12 +75,14 @@ def _line(con: sqlite3.Connection, cat: engine.Catalogue, card: engine.Card, pag
 
 
 def _twins(cat: engine.Catalogue, found: list[engine.Option], options: list[dict], finish: str) -> list[dict]:
-    """The printings that look the same down to the small print, when they sell for quite different prices (web/batch.js)."""
+    """The printings that look the same down to the small print, when they sell for quite different prices or one of them is a
+    numbered copy (web/batch.js)."""
     first = found[0]
-    same = [d for o, d in zip(found, options) if cat.small_print(o.p) == cat.small_print(first.p)
-            and abs(o.score - first.score) < LEVEL and not re.search(r"\dz$", d["number"])]
+    same = [d for o, d in zip(found, options)
+            if cat.small_print(o.p) == cat.small_print(first.p) and abs(o.score - first.score) < LEVEL]
     lows = [low for d in same if (low := d["low"][finish_of(d["finishes"], finish not in PLAIN)])]
-    return same if len(lows) > 1 and max(lows) - min(lows) > GAP else []
+    numbered = len(same) > 1 and any(re.search(r"\dz$", d["number"]) for d in same)
+    return same if numbered or len(lows) > 1 and max(lows) - min(lows) > GAP else []
 
 
 def _note(state: str, options: list[dict]) -> str:

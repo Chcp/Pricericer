@@ -111,7 +111,8 @@ phone's own camera app takes the pictures. A photo can hold one card or fifty, i
 
 - Every card gets a mark: a tick (sure), a question (which printing is it?) or a dash (not recognised). One tap answers a
   question, and the same answer can be used for the other cards from that set. A stamped promo and a copy from The List carry
-  the number of the normal card, so Pricer also asks when those sell for quite another price, and says what to look for.
+  the number of the normal card, so Pricer also asks when those sell for quite another price, and says what to look for. It
+  always asks about a Magic card that also exists as a numbered copy (123/500), because that one is worth far more.
 - The lowest and next-lowest store prices stand beside each card, with a warning when the lowest is under half of the next.
 - **Selling**, **Buying** (what to offer, a share of the lowest price that you choose) and **Binder** (page and pocket of
   every card) change what is shown, not what was scanned.
@@ -132,7 +133,7 @@ The scan page has the same box.
 packages (`py -m pip install -e ".[scan]"`). A card it is unsure of keeps its likeliest printing and a note with the others.
 
 How it works: nothing is sent to anyone. Photos are read on the device that shows the page, by five small recognisers that
-come with Pricer (0.4 MB) and fingerprints of 78,900 card pictures (5 MB). The picture proposes which card it is and the printed
+come with Pricer (0.4 MB) and fingerprints of 87,100 card pictures (6 MB). The picture proposes which card it is and the printed
 number decides which printing. The top of the card helps: its coloured strip tells the red, yellow and blue version of a Flesh
 and Blood card apart, and its border a white-bordered Magic reprint from the original. Magic cards from before mid-1998 carry no
 number: Pricer puts the printing with the likeliest colours first and asks. The page also gets the catalogue and the latest

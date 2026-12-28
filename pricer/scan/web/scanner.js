@@ -6,6 +6,8 @@ import { Reader } from "./reader.js";
 
 const CARD = 3;                                                           // outline score above which something is a card
 const LEAD = 0.12, SAFE = 0.15, SURE = 0.2;                               // how far the best name must be ahead of the next: at all, without help from the small print, beyond any second look
+const MAYBE = 0.1;                                                        // and to be asked about, where nothing else was found
+const FADED = 0.25;                                                       // what the colours count in a second look: a foil's shine and a coloured lamp change them more than the lines
 const ALIKE = 0.3;                                                        // pictures this close to the best one may be the card too
 const PICTURE = 12;                                                       // what a point of picture likeness weighs against the small print
 const PRINT = 1 / 3, CLEAR = 2 / 3;                                       // what a point of small print weighs once the name is known, and how far the best printing must be ahead of the next one
@@ -151,17 +153,27 @@ export class Scanner {
   }
 
   /** What the picture says, for both ways up, the likelier one first: [{q, near, name, like, lead}]. */
-  name(pics, q, mirrored = false) {
+  name(pics, q, mirrored = false, colour = 1) {
     const out = [];
     for (const half of [0, 2]) {
       let r = q.map((_, i) => q[(i + half) % 4]);
       if (mirrored) r = [r[1], r[0], r[3], r[2]];
-      const all = this.nearest(fingerprint(cut(pics, r, 80, 112), this.prints)), near = all.filter((a) => this.cat.ofArt(a.art).length);
+      const all = this.nearest(fingerprint(cut(pics, r, 80, 112), this.prints, colour)), near = all.filter((a) => this.cat.ofArt(a.art).length);
       if (!near.length) continue;
       const name = this.cat.name[this.cat.ofArt(near[0].art)[0]], other = near.find((a) => this.cat.name[this.cat.ofArt(a.art)[0]] !== name);
       out.push({ q: r, near, name, like: near[0].like, lead: near[0].like - (other?.like ?? all.at(-1).like) });
     }
     return out.sort((a, b) => b.like - a.like);
+  }
+
+  /** What the picture in an outline says. The outline may be the sleeve's: where that leaves a doubt, look a little further in. */
+  says(pics, { q, sure }, mirrored = false, colour = 1) {
+    let ways = this.name(pics, q, mirrored, colour);
+    if (sure > CARD && ways[0]?.lead < SAFE) for (const rim of [0.02, 0.04]) {
+      const M = fromUnit(q), inner = this.name(pics, [[rim, rim], [1 - rim, rim], [1 - rim, 1 - rim], [rim, 1 - rim]].map(([u, v]) => through(M, u, v)), mirrored, colour);
+      if (inner[0]?.like > ways[0].like) ways = inner;
+    }
+    return ways;
   }
 
   /** What the top of the card says against every look its printings have (pack.py): a red, yellow or blue strip, a white or another border. */
@@ -176,7 +188,8 @@ export class Scanner {
   /**
    * The printings the picture allows, best first, whether one of them is clear, and whether its small print was read. The
    * further off even the best small print is, the less all of it counts: blurred letters fit a short line better than a long one.
-   * Printings that differ in no more than the colours of their pictures come in the order of those, but none of them is clear.
+   * Printings without a number, alike but for the colours of their pictures, come in the order of those, but none of them is
+   * clear. Where there is a number the colours do not count: the picture of a special foil has some that no photo shows.
    */
   printing(pics, m) {
     const cat = this.cat, options = [], met = new Set(), like = new Map(m.near.map((a) => [a.art, a.like]));
@@ -189,7 +202,7 @@ export class Scanner {
     const weight = PRINT / (1 + Math.max(0, -Math.max(...options.map((o) => o.read))));
     const top = this.top(pics, m.q, new Set(options.map((o) => cat.top[o.p]))), against = (o) => top[cat.top[o.p]];
     for (const o of options) o.score += weight * o.read + against(o);
-    const rank = new Map(options.map((o) => [o, o.score + PICTURE * ((like.get(cat.picture(o.p)) ?? m.near.at(-1).like) - o.like) + COMMON * Math.log2(1 + cat.sellers(o.p))]));
+    const rank = new Map(options.map((o) => [o, o.score + (cat.line[o.p] ? 0 : PICTURE * ((like.get(cat.picture(o.p)) ?? m.near.at(-1).like) - o.like)) + COMMON * Math.log2(1 + cat.sellers(o.p))]));
     options.sort((a, b) => rank.get(b) - rank.get(a));                    // where nothing tells them apart, the printing most stores sell goes first, and the page asks
     const [best] = options, out = (o) => against(o) <= OUT && o.read < best.read + READ_LEAD;            // unless its small print says otherwise
     const other = options.filter((o) => cat.print(o.p) !== cat.print(best.p) && !out(o)).sort((a, b) => b.score - a.score)[0];
@@ -211,38 +224,37 @@ export class Scanner {
   }
 
   /** The surest outlines among some places, each with what its picture says. */
-  settle(pics, places) {
-    return apartOnly(places.map((a) => this.lineUp(pics, a.q)), 0.4).map((a) => {
-      let ways = this.name(pics, a.q);
-      if (a.sure > CARD && ways[0]?.lead < SAFE) for (const rim of [0.02, 0.04]) {                      // the outline may be the sleeve's: look a little further in
-        const M = fromUnit(a.q), inner = this.name(pics, [[rim, rim], [1 - rim, rim], [1 - rim, 1 - rim], [rim, 1 - rim]].map(([u, v]) => through(M, u, v)));
-        if (inner[0]?.like > ways[0].like) ways = inner;
-      }
-      return { ...a, ways };
-    });
+  settle(pics, places, mirrored = false) {
+    return apartOnly(places.map((a) => this.lineUp(pics, a.q)), 0.4).map((a) => ({ ...a, ways: this.says(pics, a, mirrored) }));
   }
 
   /** A second try where the picture names no card, or only just: two cards on their side, a card known by its number, the front card of a stack. */
-  again(pics, a) {
+  again(pics, a, mirrored) {
     if (a.sure <= CARD || a.ways[0]?.lead >= SURE) return [a];
-    const pair = this.inPair(pics, a.q);
+    const pair = this.inPair(pics, a.q, mirrored);
     if (pair.length) return pair;
     if (known(a)) return [a];
     const read = side(a.q[0], a.q[3]) < LEGIBLE ? null : this.byNumber(pics, a.ways);
-    return [read ? { ...a, read } : this.inStack(pics, a.q) ?? a];
+    return [read ? { ...a, read } : this.inStack(pics, a.q, mirrored) ?? this.inOddLight(pics, a, mirrored) ?? a];
+  }
+
+  /** Under the shine of a foil or a coloured lamp the lines of a picture can still name the card. */
+  inOddLight(pics, a, mirrored) {
+    const ways = a.ways[0]?.lead < MAYBE ? this.says(pics, a, mirrored, FADED) : [];
+    return ways[0]?.lead >= LEAD ? { ...a, ways, faded: true } : null;
   }
 
   /** Two cards on their side, one above the other, have the shape of one card. */
-  inPair(pics, [a, b, c, d]) {
+  inPair(pics, [a, b, c, d], mirrored) {
     const l = between(a, d, 0.5), r = between(b, c, 0.5);
-    return this.settle(pics, [[l, a, b, r], [d, l, r, c]].map((q) => ({ q }))).filter(known);
+    return this.settle(pics, [[l, a, b, r], [d, l, r, c]].map((q) => ({ q })), mirrored).filter(known);
   }
 
   /** In a stack the edge of a card behind is easily taken for the front card's own: look again from further in. */
-  inStack(pics, [a, b, c, d]) {
+  inStack(pics, [a, b, c, d], mirrored) {
     for (const q of [[between(a, d, 0.12), between(b, c, 0.12), c, d], [a, b, between(c, b, 0.12), between(d, a, 0.12)]]) {
       const other = this.lineUp(pics, q);
-      other.ways = this.name(pics, other.q);
+      other.ways = this.name(pics, other.q, mirrored);
       if (known(other)) return other;
     }
     return null;
@@ -264,10 +276,10 @@ export class Scanner {
     }
     const real = places.filter((a) => a.sure > CARD).length;
     if (real > 2 && real > 2 * count(places)) {                           // a selfie camera flips the picture: try it the other way round
-      const other = places.map((a) => ({ ...a, ways: this.name(pics, a.q, true) }));
+      const other = places.map((a) => ({ ...a, ways: this.says(pics, a, true) }));
       if (count(other) > count(places) + 2) { places = other; mirrored = true; }
     }
-    places = places.flatMap((a) => this.again(pics, a));
+    places = places.flatMap((a) => this.again(pics, a, mirrored));
     const named = places.filter(known).map((a) => a.q);
     places = apartOnly(places.map((a) => ({ ...a, sure: known(a) ? 100 + a.sure : a.sure })), 0.4).map((a) => ({ ...a, sure: a.sure % 100 })).filter((a) => known(a) || covered(a.q, named) < COVERED);
     tell("places", places.map((a) => a.q));
@@ -277,9 +289,9 @@ export class Scanner {
       if (!m || a.sure <= CARD && m.lead < LEAD) continue;                // neither the outline nor the picture says "card"
       if (a.read) {
         Object.assign(card, { state: "sure", q: a.read.q, options: a.read.options, foil: a.read.options[0].foil, by: "number" });
-      } else if (known(a)) {
+      } else if (known(a) || a.sure > CARD && m.lead >= MAYBE) {
         const { options, clear, read } = this.printing(pics, m);
-        Object.assign(card, { state: clear && (read || m.lead >= SAFE && !odd(m.q, named)) ? "sure" : "check", options, foil: options[0].foil });
+        Object.assign(card, { state: known(a) && clear && (read || m.lead >= SAFE && !a.faded && !odd(m.q, named)) ? "sure" : "check", options, foil: options[0].foil });
       } else {
         const seen = new Set();
         for (const n of m.near) { const p = this.cat.ofArt(n.art)[0]; if (!seen.has(this.cat.name[p]) && seen.size < 5) { seen.add(this.cat.name[p]); card.options.push({ p, score: n.like, foil: 0 }); } }
@@ -293,10 +305,11 @@ export class Scanner {
 
 /** The way people read a page: rows from the top, each from the left, seen from the way most cards are turned. */
 export function inOrder(cards) {
-  let ux = 0, uy = 0;
+  let ux = 0, uy = 0, down = 0;                                           // to the right; down is a quarter turn on from it, or back in a mirrored photo
   for (const { q } of cards) { const d = side(q[0], q[1]) || 1; ux += (q[1][0] - q[0][0]) / d; uy += (q[1][1] - q[0][1]) / d; }
-  const n = Math.hypot(ux, uy) || 1, tall = cards.map(({ q }) => side(q[0], q[3])).sort((a, b) => a - b)[cards.length >> 1];
-  const at = new Map(cards.map((c) => { const [x, y] = middle(c.q); return [c, [(x * ux + y * uy) / n, (y * ux - x * uy) / n]]; })), rows = [];
+  for (const { q } of cards) down += Math.sign((q[3][1] - q[0][1]) * ux - (q[3][0] - q[0][0]) * uy);
+  const n = Math.hypot(ux, uy) || 1, m = down < 0 ? -n : n, tall = cards.map(({ q }) => side(q[0], q[3])).sort((a, b) => a - b)[cards.length >> 1];
+  const at = new Map(cards.map((c) => { const [x, y] = middle(c.q); return [c, [(x * ux + y * uy) / n, (y * ux - x * uy) / m]]; })), rows = [];
   for (const c of [...cards].sort((a, b) => at.get(a)[1] - at.get(b)[1])) {
     const row = rows.at(-1);
     if (row && at.get(c)[1] - row.y < tall / 2) row.cards.push(c); else rows.push({ y: at.get(c)[1], cards: [c] });
